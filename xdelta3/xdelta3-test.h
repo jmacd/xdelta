@@ -3092,9 +3092,9 @@ static int test_srcwin_split(xd3_stream *stream, int ignore) {
   /* A pipe can't seek, so this decodes through the FIFO cache */
   snprintf_func(
       buf, TESTBUFSIZE, "cat %s | %s -d -v -v -f -B 4194304 -s - %s %s 2>%s",
-      TEST_SOURCE_FILE, program_name, TEST_DELTA_FILE, TEST_RECON_FILE, vlog);
+      TEST_SOURCE_FILE, program_name, TEST_DELTA_FILE, TEST_RECON2_FILE, vlog);
   if ((ret = do_cmd(stream, buf)) ||
-      (ret = test_compare_files(TEST_TARGET_FILE, TEST_RECON_FILE))) {
+      (ret = test_compare_files(TEST_TARGET_FILE, TEST_RECON2_FILE))) {
     return ret;
   }
 

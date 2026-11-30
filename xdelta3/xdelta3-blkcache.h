@@ -80,6 +80,7 @@ static void main_lru_set_blkno(main_blklru *blru, xoff_t blkno) {
   if (blru->blkno != XD3_INVALID_OFFSET) {
     for (p = &lru_hash[blru->blkno & lru_hash_mask]; *p != blru;
          p = &(*p)->hnext) {
+      XD3_ASSERT(*p != NULL);
     }
     *p = blru->hnext;
   }

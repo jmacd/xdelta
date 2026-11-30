@@ -420,7 +420,7 @@ uint64_t xd3_large64_cksum_update(xd3_hash_cfg *cfg, const uint64_t cksum,
 #define MAX_LRU_SIZE 32U
 /* The decoder splits a source window into up to MAX_SRC_BUFS blocks of
  * MIN_SRC_BLKSZ or larger, or into MAX_LRU_SIZE blocks if it is too small */
-#define MAX_SRC_BUFS 4096U
+#define MAX_SRC_BUFS (1U << 12)
 #define MIN_SRC_BLKSZ (1U << 16)
 #define XD3_SRCWIN_STATS (1U << 12)
 #define XD3_MINSRCWINSZ XD3_ALLOCSIZE
