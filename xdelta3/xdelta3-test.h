@@ -2957,7 +2957,7 @@ static int test_srcwin_clamp(xd3_stream *stream, int ignore) {
 }
 
 /* The CLI source cache must accept its documented 16 KiB minimum, split into
- * MAX_LRU_SIZE 512-byte blocks when the source is larger than the window. */
+ * 32 blocks of 512 bytes when the source is larger than the window. */
 static int test_srcwin_minimum(xd3_stream *stream, int ignore) {
   FILE *sf;
   int ret;
@@ -3030,6 +3030,7 @@ static int test_srcwin_split(xd3_stream *stream, int ignore) {
 
   test_setup();
   if ((data = (uint8_t *)malloc(chunk * nchunks)) == NULL) {
+    stream->msg = "srcwin: fixture allocation failed";
     return ENOMEM;
   }
   for (i = 0; i < chunk * nchunks; i += 1) {
