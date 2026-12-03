@@ -6,7 +6,7 @@ memory budget regardless of input size; poor compression can result from an
 insufficient budget. Defaults are automatically lowered for small files.
 
 !!! note "Units"
-    All flags are set in **bytes**. For example, a 512 MB source buffer is
+    All flags are set in **bytes**. For example, a 512 MiB source buffer is
     `-B536870912`.
 
 ## Source buffer size (`-B`)
@@ -17,9 +17,9 @@ source is read sequentially with no backward seeks, the encoder keeps the source
 will not be found if it lies more than half the source buffer size away from its
 absolute position in the input stream.
 
-For large files, `-B` may need to be raised. The default is 64 MB, which means
-data should not shift more than 32 MB — that is, no more than 32 MB should be
-added or removed relative to the source. The minimum is 16 KB. The source file
+For large files, `-B` may need to be raised. The default is 64 MiB, which means
+data should not shift more than 32 MiB — that is, no more than 32 MiB should be
+added or removed relative to the source. The minimum is 16 KiB. The source file
 is read into the buffer; it is not `mmap`ed (Xdelta 1.x used `mmap()`).
 
 ## Input window size (`-W`)
@@ -54,12 +54,21 @@ times as much memory as `-1`.
 
 ## Decoder memory requirements
 
-To decode, `-B` and `-W` are used much as for encoding. For the source buffer,
-the decoder uses the smaller of `-B` or the source file size. Setting `-B`
-smaller than the value used to encode causes seeking, served by an LRU cache of
-blocks. When the source doesn't fit in `-B`, the decoder splits `-B` into
-blocks of at least 64 KiB, up to 4096 of them, so each cache miss re-reads
-little more than a copy needs. Below 2 MiB, `-B` is split into 32 blocks.
+The decoder limits `-B` to the source file size when known, with a 16 KiB
+minimum, then rounds the window up to a power of two. A source known to fit
+stays in one block. When the decoder splits the window, it uses these sizes:
+
+| Effective source window | Decoder cache layout |
+| --- | --- |
+| Below 2 MiB | 32 equal-sized blocks |
+| 2 MiB through 256 MiB | 64 KiB blocks |
+| Above 256 MiB | 4,096 equal-sized blocks |
+
+With a seekable source, a smaller `-B` than the encoder's can mean extra seeks.
+On a cache miss the decoder reads up to one block, regardless of COPY length.
+For example, with a 2 GiB window, a 4 KiB COPY can require a 512 KiB read;
+older 32-block decoders read up to 64 MiB on the same miss. For a pipe, see
+[Non-seekable source files](non-seekable-source.md).
 
 The input buffer is sized according to `-W`. In addition, the decoder allocates
 three buffers for the data, address, and instruction sections of a VCDIFF
@@ -67,6 +76,6 @@ window; their sizes depend on the compressed size of a window and therefore on
 the encoder's `-W`. If secondary compression is used, an extra set of buffers is
 allocated for each secondary-compressed section.
 
-In summary, decoding uses `-B` bytes for the source buffer, plus `-W` bytes for
-its input buffer, plus three or six buffers totaling no more than one or two
-times the encoder's `-W` (depending on secondary compression).
+In summary, decoding uses the effective source window for its source buffer,
+plus `-W` bytes for its input buffer, plus three or six buffers totaling no more
+than one or two times the encoder's `-W` (depending on secondary compression).

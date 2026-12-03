@@ -1999,8 +1999,9 @@ static void xd3_source_window_update(xd3_stream *stream, xoff_t addr,
   }
 
   if (addr < stream->source_copy_highwater) {
+    /* Model 32-block decoders so the reported -B works across versions. */
     for (;;) {
-      xoff_t block_size = window / MAX_LRU_SIZE;
+      xoff_t block_size = window / ENCODER_SRC_BUFS;
       xoff_t block_mask = block_size - 1;
       xoff_t retained =
           (stream->source_copy_highwater & ~block_mask) - (addr & ~block_mask) +

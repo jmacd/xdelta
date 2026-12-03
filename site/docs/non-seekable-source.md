@@ -20,20 +20,15 @@ refer to a literal file named `-`.
 
 ## Details
 
-The source window size (set by `-B`) used by the **decoder** must be **greater
-than or equal to** the source window size used by the **encoder**. If a copy
-references source data further back than the decoder's window allows, you will
-see:
+Using the encoder's `-B` value or a larger one is sufficient to decode from a
+pipe. A particular delta may need less. With `-v`, the encoder prints
+`Minimum source window (-B)` when it emits source copies. This is the minimum
+for a streaming decoder that splits its window into 32 blocks. Decoders that
+use smaller blocks can sometimes stream the same delta with a smaller window.
 
-```
-xdelta3: non-seekable source: copy is too far back (try raising -B): XD3_INTERNAL
-```
-
-Raise `-B` (see [Tuning the memory budget](tuning-memory.md)) so the decoder
-keeps enough of the source in memory.
-
-Run the encoder with `-v` to print the minimum `-B` required by the delta it
-produces.
+If a COPY needs source data the decoder has already discarded, it cannot seek
+back on a pipe and reports `non-seekable source in decode`. Raise `-B` to keep
+more of the source in memory (see [Tuning the memory budget](tuning-memory.md)).
 
 This non-seekable mode is the default for
 [external compression](external-compression.md): when you pass a compressed

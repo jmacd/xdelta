@@ -171,18 +171,13 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
     return ret;
   }
 
-  /* Though called "lru", it is not LRU-specific.  We always allocate
-   * a maximum number of source block buffers.  If the entire file
-   * fits into srcwinsz, this buffer will stay as the only
-   * (lru_size==1) source block.  Otherwise, we know that at least
-   * option_srcwinsz bytes are available.  Split the source window
-   * into buffers. */
-  /* Only the decoder uses smaller blocks: the encoder's 1/32 blocks give it
-   * more lookahead, and decoders of any version rely on them */
-  nblks = MAX_LRU_SIZE;
+  /* Reserve descriptors for a split window. Only one is active until the
+   * preload shows we need to split. Keep the encoder's historical block
+   * size for match lookahead and compatibility with streaming decoders. */
+  nblks = ENCODER_SRC_BUFS;
   if (cmd == CMD_DECODE) {
     nblks = source_window_size / MIN_SRC_BLKSZ;
-    nblks = xd3_max(MAX_LRU_SIZE, xd3_min(nblks, MAX_SRC_BUFS));
+    nblks = xd3_max(ENCODER_SRC_BUFS, xd3_min(nblks, MAX_SRC_BUFS));
   }
 
   if ((lru = (main_blklru *)main_malloc(nblks * sizeof(main_blklru))) == NULL) {
@@ -242,10 +237,7 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
     sfile->size_known = 1;
   }
 
-  /* If the size is not known or is greater than the buffer size, we
-   * split the buffer across lru_size blocks (already allocated in
-   * "lru").  Small blocks keep a miss from re-reading far more of the
-   * source than a copy needs. */
+  /* Reuse the preloaded bytes as the first nblks cache entries. */
   if (!sfile->size_known || source_size > option_srcwinsz) {
     /* Modify block 0, change blocksize. */
     blksize = source_window_size / nblks;
