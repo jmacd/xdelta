@@ -1251,6 +1251,10 @@ int main_file_exists(main_file *xfile) {
   return stat(xfile->filename, &sbuf) == 0 && S_ISREG(sbuf.st_mode);
 }
 
+static inline uint32_t xd3_io_chunk_size(size_t remaining) {
+  return (uint32_t)xd3_min(remaining, 1U << 30);
+}
+
 #if (XD3_POSIX || EXTERNAL_COMPRESSION)
 /* POSIX-generic code takes a function pointer to read() or write().
  * This calls the function repeatedly until the buffer is full or EOF.
@@ -1264,7 +1268,7 @@ static int xd3_posix_io(int fd, uint8_t *buf, size_t size, xd3_posix_func *func,
   size_t nproc = 0;
 
   while (nproc < size) {
-    size_t tryread = xd3_min(size - nproc, 1U << 30);
+    size_t tryread = xd3_io_chunk_size(size - nproc);
     int result = (*func)(fd, buf + nproc, tryread);
 
     if (result < 0) {
@@ -1306,7 +1310,7 @@ static int xd3_win32_io(HANDLE file, uint8_t *buf, size_t size, int is_read,
 
   while (nproc < size) {
     DWORD nproc2 = 0; /* hmm */
-    DWORD nremain = (DWORD)(size - nproc);
+    DWORD nremain = xd3_io_chunk_size(size - nproc);
     if ((is_read ? ReadFile(file, buf + nproc, nremain, &nproc2, NULL)
                  : WriteFile(file, buf + nproc, nremain, &nproc2, NULL)) == 0) {
       ret = get_errno();
