@@ -95,14 +95,11 @@ static void main_lru_set_blkno(main_blklru *blru, xoff_t blkno) {
   }
 }
 
-/* This is called at different times for encoding and decoding.  The
- * encoder calls it immediately, the decoder delays until the
- * application header is received.  */
-static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
-                           xd3_source *source) {
+static int main_init_source_cache(xd3_stream *stream, xd3_cmd cmd,
+                                  main_file *sfile, xd3_source *source,
+                                  xoff_t source_size) {
   int ret = 0;
   usize_t i;
-  xoff_t source_size = 0;
   usize_t source_window_size;
   usize_t nblks;
   size_t source_window_alloc;
@@ -118,29 +115,6 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
 
   /* LRU-specific */
   main_blklru_list_init(&lru_list);
-
-  if (allow_fake_source) {
-    /* TODO: refactor
-     * TOOLS/recode-specific: Check "allow_fake_source" mode looks
-     * broken now. */
-    sfile->mode = XO_READ;
-    sfile->realname = sfile->filename;
-    sfile->nread = 0;
-  } else {
-    /* Either a regular file (possibly compressed) or a FIFO
-     * (possibly compressed). */
-    if (strcmp(sfile->filename, "-") == 0) {
-      main_file_set_stdin(sfile);
-    } else {
-      if ((ret = main_file_open(sfile, sfile->filename, XO_READ))) {
-        return ret;
-      }
-    }
-
-    /* If the file is regular we know it's size.  If the file turns
-     * out to be externally compressed, size_known may change. */
-    sfile->size_known = (main_file_stat(sfile, &source_size) == 0);
-  }
 
 #if XD3_ARMOR
   if (cmd == CMD_ENCODE && !option_no_armor && !sfile->size_known) {
@@ -228,10 +202,16 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
     return ret;
   }
 
-  source->onblk = lru[0].size; /* xd3 sets onblk */
-
-  /* If the file is smaller than a block, size is known. */
-  if (!sfile->size_known && source->onblk < blksize) {
+  /* Starting external decompression can clear size_known during the read. */
+  if (sfile->size_known) {
+    xoff_t expected = xd3_min(source_size, option_srcwinsz);
+    if (source->onblk < expected) {
+      XPR(NT "short source preload: %s: expected %" XD3_Q
+             "u bytes, read %" XD3_W "u\n",
+          sfile->filename, expected, source->onblk);
+      return XD3_INVALID_INPUT;
+    }
+  } else if (source->onblk < blksize) {
     source_size = source->onblk;
     source->onlastblk = source->onblk;
     sfile->size_known = 1;
@@ -308,6 +288,45 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
   return 0;
 }
 
+/* The encoder opens the source immediately; the decoder waits for the
+ * application header. */
+static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
+                           xd3_source *source) {
+  xoff_t source_size = 0;
+  int ret;
+
+  if (allow_fake_source) {
+    sfile->mode = XO_READ;
+    sfile->realname = sfile->filename;
+    sfile->nread = 0;
+  } else {
+    int from_stdin = strcmp(sfile->filename, "-") == 0;
+    if (from_stdin) {
+      main_file_set_stdin(sfile);
+    } else if ((ret = main_file_open(sfile, sfile->filename, XO_READ))) {
+      return ret;
+    }
+    sfile->size_known = (main_file_stat(sfile, &source_size) == 0);
+    if (from_stdin && sfile->size_known) {
+      if ((ret = main_file_tell(sfile, &sfile->source_start))) {
+        XPR(NT "cannot determine source stdin position: %s\n",
+            xd3_mainerror(ret));
+        return ret;
+      }
+      source_size -= xd3_min(source_size, sfile->source_start);
+#if XD3_ARMOR
+      /* Reopening stdin by name to hash it would include the skipped prefix. */
+      if (cmd == CMD_ENCODE && !option_no_armor && option_use_appheader &&
+          option_appheader == NULL && sfile->source_start != 0) {
+        XPR(NT "use -a to encode from a positioned stdin source\n");
+        return XD3_INVALID_INPUT;
+      }
+#endif
+    }
+  }
+  return main_init_source_cache(stream, cmd, sfile, source, source_size);
+}
+
 static int main_getblk_lru(xd3_source *source, xoff_t blkno,
                            main_blklru **blrup, int *is_new) {
   main_blklru *blru = NULL;
@@ -370,7 +389,11 @@ static int main_read_seek_source(xd3_stream *stream, xd3_source *source,
   int ret = 0;
 
   if (!sfile->seek_failed) {
-    ret = main_file_seek(sfile, pos);
+    if (XOFF_T_OVERFLOW(sfile->source_start, pos)) {
+      stream->msg = "source seek offset overflow";
+      return XD3_INVALID_INPUT;
+    }
+    ret = main_file_seek(sfile, sfile->source_start + pos);
 
     if (ret == 0) {
       sfile->source_position = pos;

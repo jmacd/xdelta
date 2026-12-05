@@ -750,6 +750,39 @@ fail:
   return XD3_INTERNAL;
 }
 
+#if SIZEOF_SIZE_T == 8
+#if XD3_WIN32
+static BOOL test_win32_no_progress(HANDLE file, uint8_t *buf, DWORD size,
+                                   DWORD *done) {
+  *(DWORD *)file = size;
+  *done = 0;
+  return TRUE;
+}
+#endif
+
+static int test_large_io_chunk(xd3_stream *stream, int unused) {
+  const size_t four_gib = (size_t)1 << 32;
+  for (size_t size = four_gib; size <= four_gib + 1; ++size) {
+#if XD3_WIN32
+    DWORD requested = 0;
+    uint8_t buf = 0;
+    size_t nread = 1;
+    CHECK(xd3_win32_io(&requested, &buf, size, test_win32_no_progress,
+                       &nread) == 0);
+    CHECK(requested == (1U << 30) && nread == 0);
+    requested = 0;
+    CHECK(xd3_win32_io(&requested, &buf, size, test_win32_no_progress, NULL) ==
+          ERROR_WRITE_FAULT);
+    CHECK(requested == (1U << 30));
+#else
+    CHECK(xd3_io_chunk_size(size) == (1U << 30));
+#endif
+  }
+  CHECK(xd3_io_chunk_size(1) == 1);
+  return 0;
+}
+#endif
+
 #if XD3_WIN32
 static int test_win32_error_message(xd3_stream *stream, int unused) {
   const char *message = xd3_mainerror(ERROR_NOT_ENOUGH_MEMORY);
@@ -3105,11 +3138,135 @@ static int test_srcwin_split(xd3_stream *stream, int ignore) {
     return ret;
   }
 
+  /* The inherited file position is source byte zero both when the suffix
+   * fits in the preload and when backward copies need real seeks. */
+  snprintf_func(buf, sizeof(buf), "(printf 'hdr:' && cat \"%s\") >\"%s\"",
+                TEST_SOURCE_FILE, TEST_COPY_FILE);
+  if ((ret = do_cmd(stream, buf))) {
+    return ret;
+  }
+  const unsigned windows[] = {16U << 20, XD3_MINSRCWINSZ};
+  for (i = 0; i < SIZEOF_ARRAY(windows); ++i) {
+    test_unlink(TEST_RECON_FILE);
+    snprintf_func(buf, sizeof(buf),
+                  "(dd bs=4 count=1 of=/dev/null 2>/dev/null && "
+                  "\"%s\" -d -B %u -s - \"%s\" \"%s\") <\"%s\"",
+                  program_name, windows[i], TEST_DELTA_FILE, TEST_RECON_FILE,
+                  TEST_COPY_FILE);
+    if ((ret = do_cmd(stream, buf)) ||
+        (ret = test_compare_files(TEST_TARGET_FILE, TEST_RECON_FILE))) {
+      return ret;
+    }
+  }
+
+#if XD3_ARMOR
+  snprintf_func(buf, sizeof(buf),
+                "(dd bs=4 count=1 of=/dev/null 2>/dev/null && "
+                "\"%s\" -e -f -s - \"%s\" \"%s\") <\"%s\" 2>\"%s\"",
+                program_name, TEST_TARGET_FILE, TEST_DELTA_FILE, TEST_COPY_FILE,
+                vlog);
+  if ((ret = do_fail(stream, buf))) {
+    return ret;
+  }
+  snprintf_func(buf, sizeof(buf), "grep -q 'use -a to encode' \"%s\"", vlog);
+  if ((ret = do_cmd(stream, buf))) {
+    return ret;
+  }
+#endif
+
   test_unlink(vlog);
   test_cleanup();
   return 0;
 }
 #endif /* SHELL_TESTS */
+
+static int test_open_preload_fixture(main_file *file) {
+  uint8_t data[] = {1, 2, 3};
+#if XD3_STDIO
+  file->file = tmpfile();
+  if (file->file == NULL) {
+    return get_errno();
+  }
+  int ret = main_file_write(file, data, sizeof(data), "write preload fixture");
+  return ret ? ret : main_file_seek(file, 0);
+#else
+  main_file writer;
+  main_file_init(&writer);
+  writer.filename = file->filename;
+#if XD3_WIN32
+  HANDLE read_end;
+  if (!CreatePipe(&read_end, &writer.file, NULL, 0)) {
+    return get_errno();
+  }
+  file->file = read_end;
+#else
+  int fds[2];
+  if (pipe(fds) != 0) {
+    return get_errno();
+  }
+  file->file = fds[0];
+  writer.file = fds[1];
+#endif
+  int ret =
+      main_file_write(&writer, data, sizeof(data), "write preload fixture");
+  int close_ret = main_file_close(&writer);
+  return ret ? ret : close_ret;
+#endif
+}
+
+static char test_preload_diagnostic[128];
+
+static void test_capture_preload(const char *msg) {
+  if (strstr(msg, "short source preload:") != NULL) {
+    snprintf_func(test_preload_diagnostic, sizeof(test_preload_diagnostic),
+                  "%s", msg);
+  } else {
+    fputs(msg, stderr);
+  }
+}
+
+static int test_short_source_preload(xd3_stream *stream, int reported_size) {
+  xoff_t saved_srcwinsz = option_srcwinsz;
+  void (*saved_print)(const char *) = xprintf_message_func;
+  xd3_source source = {0};
+  main_file file;
+  int ret;
+
+  main_file_init(&file);
+  file.filename = "preload fixture";
+  if ((ret = test_open_preload_fixture(&file))) {
+    goto done;
+  }
+
+  /* Supply the earlier stat result without racing a concurrent truncate. */
+  file.size_known = reported_size != 0;
+  option_srcwinsz = XD3_MINSRCWINSZ;
+  test_preload_diagnostic[0] = 0;
+  xprintf_message_func = test_capture_preload;
+  ret = main_init_source_cache(stream, CMD_DECODE, &file, &source,
+                               (xoff_t)reported_size);
+  xprintf_message_func = saved_print;
+  if (reported_size != 0) {
+    char expected[64];
+    snprintf_func(expected, sizeof(expected), "expected %u bytes, read 3\n",
+                  (unsigned)xd3_min((unsigned)reported_size, XD3_MINSRCWINSZ));
+    CHECK(strstr(test_preload_diagnostic, expected) != NULL);
+    CHECK(ret == XD3_INVALID_INPUT && stream->src == NULL);
+    CHECK(lru_size == 1 && lru[0].size == 3);
+    ret = 0;
+  } else if (ret == 0) {
+    CHECK(stream->src == &source && source.eof_known);
+    CHECK(source.onlastblk == 3 && lru_size == 1);
+  }
+
+done:
+  stream->src = NULL;
+  option_srcwinsz = saved_srcwinsz;
+  main_lru_cleanup();
+  main_lru_reset();
+  main_file_cleanup(&file);
+  return ret;
+}
 
 static int test_source_window_report(xd3_stream *stream, int ignore) {
   (void)ignore;
@@ -3800,6 +3957,9 @@ int xd3_selftest(void) {
   DO_TEST(usize_t_overflow, 0, 0);
   DO_TEST(usize_narrowing, 0, 0);
   DO_TEST(alloc_overflow, 0, 0);
+#if SIZEOF_SIZE_T == 8
+  DO_TEST(large_io_chunk, 0, 0);
+#endif
 #if XD3_WIN32
   DO_TEST(win32_error_message, 0, 0);
 #endif
@@ -3852,6 +4012,9 @@ int xd3_selftest(void) {
   IF_LZMA(DO_TEST(secondary_lzma_default, 0, 0));
 #endif
 
+  DO_TEST(short_source_preload, 0, XD3_MINSRCWINSZ + 1);
+  DO_TEST(short_source_preload, 0, 4);
+  DO_TEST(short_source_preload, 0, 0);
   DO_TEST(source_window_report, 0, 0);
 
   IF_LZMA(DO_TEST(secondary_lzma, 0, 1));
