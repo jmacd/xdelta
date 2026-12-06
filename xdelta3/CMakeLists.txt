@@ -173,7 +173,7 @@ set(XD3_WFLAGS "")
 if(NOT MSVC)
   foreach(flag
       -Wall -Wshadow -fno-builtin -Wextra -Wsign-compare
-      -Wformat=2 -Wno-format-nonliteral
+      -Wformat=2
       -Wno-unused-parameter -Wno-unused-function)
     list(APPEND XD3_WFLAGS ${flag})
   endforeach()
