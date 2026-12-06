@@ -1251,6 +1251,10 @@ int main_file_exists(main_file *xfile) {
   return stat(xfile->filename, &sbuf) == 0 && S_ISREG(sbuf.st_mode);
 }
 
+static inline uint32_t xd3_io_chunk_size(size_t remaining) {
+  return (uint32_t)xd3_min(remaining, 1U << 30);
+}
+
 #if (XD3_POSIX || EXTERNAL_COMPRESSION)
 /* POSIX-generic code takes a function pointer to read() or write().
  * This calls the function repeatedly until the buffer is full or EOF.
@@ -1264,7 +1268,7 @@ static int xd3_posix_io(int fd, uint8_t *buf, size_t size, xd3_posix_func *func,
   size_t nproc = 0;
 
   while (nproc < size) {
-    size_t tryread = xd3_min(size - nproc, 1U << 30);
+    size_t tryread = xd3_io_chunk_size(size - nproc);
     int result = (*func)(fd, buf + nproc, tryread);
 
     if (result < 0) {
@@ -1299,16 +1303,26 @@ static int xd3_posix_write_func(int fd, uint8_t *buf, usize_t size) {
 #endif
 
 #if XD3_WIN32
-static int xd3_win32_io(HANDLE file, uint8_t *buf, size_t size, int is_read,
-                        size_t *nread) {
+typedef BOOL(xd3_win32_func)(HANDLE, uint8_t *, DWORD, DWORD *);
+
+static BOOL xd3_win32_read(HANDLE file, uint8_t *buf, DWORD size, DWORD *done) {
+  return ReadFile(file, buf, size, done, NULL);
+}
+
+static BOOL xd3_win32_write(HANDLE file, uint8_t *buf, DWORD size,
+                            DWORD *done) {
+  return WriteFile(file, buf, size, done, NULL);
+}
+
+static int xd3_win32_io(HANDLE file, uint8_t *buf, size_t size,
+                        xd3_win32_func *transfer, size_t *nread) {
   int ret = 0;
   size_t nproc = 0;
 
   while (nproc < size) {
-    DWORD nproc2 = 0; /* hmm */
-    DWORD nremain = (DWORD)(size - nproc);
-    if ((is_read ? ReadFile(file, buf + nproc, nremain, &nproc2, NULL)
-                 : WriteFile(file, buf + nproc, nremain, &nproc2, NULL)) == 0) {
+    DWORD nproc2 = 0;
+    DWORD nremain = xd3_io_chunk_size(size - nproc);
+    if (!transfer(file, buf + nproc, nremain, &nproc2)) {
       ret = get_errno();
       if (ret != ERROR_HANDLE_EOF && ret != ERROR_BROKEN_PIPE) {
         return ret;
@@ -1352,7 +1366,7 @@ int main_file_read(main_file *ifile, uint8_t *buf, size_t size, size_t *nread,
 #elif XD3_POSIX
   ret = xd3_posix_io(ifile->file, buf, size, xd3_posix_read_func, nread);
 #elif XD3_WIN32
-  ret = xd3_win32_io(ifile->file, buf, size, 1 /* is_read */, nread);
+  ret = xd3_win32_io(ifile->file, buf, size, xd3_win32_read, nread);
 #endif
 
   if (ret) {
@@ -1386,7 +1400,7 @@ int main_file_write(main_file *ofile, uint8_t *buf, usize_t size,
   ret = xd3_posix_io(ofile->file, buf, size, xd3_posix_write_func, NULL);
 
 #elif XD3_WIN32
-  ret = xd3_win32_io(ofile->file, buf, size, 0, NULL);
+  ret = xd3_win32_io(ofile->file, buf, size, xd3_win32_write, NULL);
 
 #endif
 
