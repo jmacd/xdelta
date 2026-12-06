@@ -248,6 +248,7 @@ jobs:
           -DCMAKE_C_COMPILER=${{ matrix.prefix }}-gcc
           -DCMAKE_CXX_COMPILER=${{ matrix.prefix }}-g++
           -DCMAKE_BUILD_TYPE=Release
+          -DXD3_WERROR=ON
           -DXD3_LZMA_MODE=off
           -DXD3_ARMOR=OFF
           -DXD3_BUILD_TESTS=OFF

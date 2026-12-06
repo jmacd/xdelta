@@ -109,6 +109,11 @@ static uint32_t mt_exp_rand(uint32_t mean, uint32_t max_value) {
 #include <sys/wait.h>
 #endif
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #if XD3_WIN32
 #include <process.h> /* for _getpid */
 #define xd3_test_getpid _getpid
@@ -282,6 +287,69 @@ int test_setup(void) {
                 pid, x);
 
   test_cleanup();
+  return 0;
+}
+
+static void test_print_to_file(FILE *file, const char *fmt, ...)
+    PRINTF_ATTRIBUTE(2, 3);
+static void test_print_to_file(FILE *file, const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  main_vprint(file, fmt, args);
+  va_end(args);
+}
+
+static const char *test_expected_diagnostic;
+
+static void test_match_diagnostic(const char *msg) {
+  if (test_expected_diagnostic != NULL &&
+      strncmp(msg, test_expected_diagnostic,
+              strlen(test_expected_diagnostic) + 1) == 0) {
+    test_expected_diagnostic = NULL;
+  }
+}
+
+static int test_printf_diagnostic(xd3_stream *stream, int ignore) {
+  char text[1002], got[sizeof(text)];
+  void (*saved_print)(const char *) = xprintf_message_func;
+  FILE *in, *out;
+
+  memset(text, 'x', sizeof(text) - 1);
+  text[sizeof(text) - 1] = 0;
+#ifdef _WIN32
+  /* tmpfile() may require write access to the root directory on Windows. */
+  int fds[2];
+  CHECK(_pipe(fds, 4096, _O_BINARY) == 0);
+  in = _fdopen(fds[0], "rb");
+  out = _fdopen(fds[1], "wb");
+#else
+  in = out = tmpfile();
+#endif
+  CHECK(in != NULL && out != NULL);
+  xprintf_message_func = NULL;
+  test_print_to_file(out, "%s", text);
+  xprintf_message_func = saved_print;
+  if (out == in) {
+    CHECK(fseek(in, 0, SEEK_SET) == 0);
+  } else {
+    CHECK(fclose(out) == 0);
+  }
+  CHECK(fread(got, 1, sizeof(got), in) == sizeof(text) - 1);
+  CHECK(memcmp(got, text, sizeof(text) - 1) == 0);
+  CHECK(fclose(in) == 0);
+
+  for (size_t len = 999; len < sizeof(text); ++len) {
+    text[len] = 0;
+    test_expected_diagnostic = len == 999 ? text : xprintf_error;
+    xprintf_message_func = test_match_diagnostic;
+    xprintf("%s", text);
+    xprintf_message_func = saved_print;
+    CHECK(test_expected_diagnostic == NULL);
+    text[len] = 'x';
+  }
+  /* A formatter error may leave only a partial message in the buffer. */
+  CHECK(xprintf_callback_text("partial", sizeof("partial"), -1) ==
+        xprintf_error);
   return 0;
 }
 
@@ -3910,6 +3978,7 @@ int xd3_selftest(void) {
   int ret;
   DO_TEST(random_numbers, 0, 0);
   DO_TEST(printf_xoff, 0, 0);
+  DO_TEST(printf_diagnostic, 0, 0);
 
   DO_TEST(decode_integer_end_of_input, 0, 0);
   DO_TEST(decode_integer_overflow, 0, 0);

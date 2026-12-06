@@ -162,6 +162,30 @@ typedef ULONGLONG uint64_t;
 
 #endif /* _WIN32 defined */
 
+/* Match the length modifiers and bounded-print functions to the same CRT.
+ * MinGW can provide C99 stdio even when targeting the old Microsoft CRT. */
+#if SIZEOF_SIZE_T != 4 && SIZEOF_SIZE_T != 8
+#error Bad configure script
+#endif
+#if defined(_WIN32) &&                                                         \
+    !(defined(__MINGW32__) && (__USE_MINGW_ANSI_STDIO || defined(_UCRT)))
+#define XD3_LLONG_FMT "I64"
+#if SIZEOF_SIZE_T == 8
+#define XD3_Z "I64"
+#elif defined(__MINGW32__)
+#define XD3_Z "I"
+#else
+#define XD3_Z "z"
+#endif
+#define vsnprintf_func _vsnprintf
+#define snprintf_func _snprintf
+#else
+#define XD3_LLONG_FMT "ll"
+#define XD3_Z "z"
+#define vsnprintf_func vsnprintf
+#define snprintf_func snprintf
+#endif
+
 /* Settings based on the size of xoff_t (32 vs 64 file offsets) */
 #if XD3_USE_LARGEFILE64
 /* xoff_t is a 64-bit type */
@@ -198,7 +222,7 @@ XD3_STATIC_ASSERT(SIZEOF_UNSIGNED_LONG_LONG == sizeof(unsigned long long),
 /* Set a xoff_t typedef and the "XD3_Q" printf insert. */
 #if defined(_WIN32)
 typedef uint64_t xoff_t;
-#define XD3_Q "I64"
+#define XD3_Q XD3_LLONG_FMT
 #elif SIZEOF_UNSIGNED_LONG == 8
 typedef unsigned long xoff_t;
 #define XD3_Q "l"
@@ -207,7 +231,7 @@ typedef size_t xoff_t;
 #define XD3_Q "z"
 #elif SIZEOF_UNSIGNED_LONG_LONG == 8
 typedef unsigned long long xoff_t;
-#define XD3_Q "ll"
+#define XD3_Q XD3_LLONG_FMT
 #endif /* typedef and #define XD3_Q */
 
 #define SIZEOF_XOFF_T 8
@@ -232,7 +256,7 @@ typedef uint32_t xoff_t;
 /* Set a usize_ttypedef and the "XD3_W" printf insert. */
 #if defined(_WIN32)
 typedef uint64_t usize_t;
-#define XD3_W "I64"
+#define XD3_W XD3_LLONG_FMT
 #elif SIZEOF_UNSIGNED_LONG == 8
 typedef unsigned long usize_t;
 #define XD3_W "l"
@@ -241,7 +265,7 @@ typedef size_t usize_t;
 #define XD3_W "z"
 #elif SIZEOF_UNSIGNED_LONG_LONG == 8
 typedef unsigned long long usize_t;
-#define XD3_W "ll"
+#define XD3_W XD3_LLONG_FMT
 #endif /* typedef and #define XD3_W */
 
 #define SIZEOF_USIZE_T 8
@@ -260,20 +284,6 @@ typedef uint32_t usize_t;
 #define XD3_W
 
 #endif /* 64 vs 32 bit usize_t */
-
-/* Settings based on the size of size_t (the system-provided,
- * usually-but-maybe-not an unsigned type) */
-#if SIZEOF_SIZE_T == 4
-#define XD3_Z "z"
-#elif SIZEOF_SIZE_T == 8
-#ifdef _WIN32
-#define XD3_Z "I64"
-#else /* !_WIN32 */
-#define XD3_Z "z"
-#endif /* Windows or not */
-#else
-#error Bad configure script
-#endif /* size_t printf flags */
 
 #define USE_UINT32                                                             \
   (SIZEOF_USIZE_T == 4 || SIZEOF_XOFF_T == 4 || REGRESSION_TEST)
@@ -396,13 +406,6 @@ typedef int(xd3_getblk_func)(xd3_stream *stream, xd3_source *source,
 
 typedef const xd3_dinst *(xd3_code_table_func)(void);
 
-#ifdef _WIN32
-#define vsnprintf_func _vsnprintf
-#define snprintf_func _snprintf
-#else
-#define vsnprintf_func vsnprintf
-#define snprintf_func snprintf
-#endif
 #define short_sprintf(sb, fmt, ...)                                            \
   snprintf_func((sb).buf, sizeof((sb).buf), fmt, __VA_ARGS__)
 
@@ -412,7 +415,10 @@ typedef struct {
 } shortbuf;
 
 #ifndef PRINTF_ATTRIBUTE
-#ifdef __GNUC__
+#ifdef __MINGW_PRINTF_FORMAT
+#define PRINTF_ATTRIBUTE(x, y)                                                 \
+  __attribute__((__format__(__MINGW_PRINTF_FORMAT, x, y)))
+#elif defined(__GNUC__)
 #define PRINTF_ATTRIBUTE(x, y) __attribute__((__format__(__printf__, x, y)))
 #else
 #define PRINTF_ATTRIBUTE(x, y)
