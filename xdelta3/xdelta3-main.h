@@ -466,24 +466,32 @@ static int xd3_merge_input_output(xd3_stream *stream, xd3_whole_state *source);
 #include "xdelta3-blkcache.h"
 
 static void (*xprintf_message_func)(const char *msg) = NULL;
+static const char xprintf_error[] = NT "could not print complete diagnostic\n";
+
+static const char *xprintf_callback_text(const char *buf, size_t capacity,
+                                         int len) {
+  /* Legacy _vsnprintf need not terminate the buffer on an exact fit. */
+  return len >= 0 && (size_t)len < capacity ? buf : xprintf_error;
+}
+
+static void main_vprint(FILE *out, const char *fmt, va_list args) {
+  if (xprintf_message_func == NULL) {
+    if (vfprintf(out, fmt, args) < 0) {
+      fputs(xprintf_error, out);
+    }
+    return;
+  }
+
+  char buf[1000];
+  int len = vsnprintf_func(buf, sizeof(buf), fmt, args);
+  xprintf_message_func(xprintf_callback_text(buf, sizeof(buf), len));
+}
 
 void xprintf(const char *fmt, ...) {
-  char buf[1000];
-  va_list a;
-  int size;
-  va_start(a, fmt);
-  size = vsnprintf_func(buf, 1000, fmt, a);
-  va_end(a);
-  if (size < 0) {
-    size = sizeof(buf) - 1;
-    buf[size] = 0;
-  }
-  if (xprintf_message_func != NULL) {
-    xprintf_message_func(buf);
-  } else {
-    size_t ignore = fwrite(buf, 1, size, stderr);
-    (void)ignore;
-  }
+  va_list args;
+  va_start(args, fmt);
+  main_vprint(stderr, fmt, args);
+  va_end(args);
 }
 
 static int main_version(void) {
