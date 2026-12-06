@@ -298,10 +298,12 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
   if (allow_fake_source) {
     /* printhdr, printhdrs, printdelta, and recode decode without emitting
      * target bytes, so a placeholder source of empty blocks lets them read
-     * source-copy windows without -s. */
+     * source-copy windows without -s.  Its known size of zero keeps the
+     * cache at the minimum window. */
     sfile->mode = XO_READ;
     sfile->realname = sfile->filename;
     sfile->nread = 0;
+    sfile->size_known = 1;
   } else {
     if (strcmp(sfile->filename, "-") == 0) {
       main_file_set_stdin(sfile);
