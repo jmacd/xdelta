@@ -770,10 +770,6 @@ static int test_large_io_chunk(xd3_stream *stream, int unused) {
     CHECK(xd3_win32_io(&requested, &buf, size, test_win32_no_progress,
                        &nread) == 0);
     CHECK(requested == (1U << 30) && nread == 0);
-    requested = 0;
-    CHECK(xd3_win32_io(&requested, &buf, size, test_win32_no_progress, NULL) ==
-          ERROR_WRITE_FAULT);
-    CHECK(requested == (1U << 30));
 #else
     CHECK(xd3_io_chunk_size(size) == (1U << 30));
 #endif
@@ -3137,42 +3133,6 @@ static int test_srcwin_split(xd3_stream *stream, int ignore) {
     stream->msg = "srcwin: piped source was not split into 64 FIFO blocks";
     return ret;
   }
-
-  /* The inherited file position is source byte zero both when the suffix
-   * fits in the preload and when backward copies need real seeks. */
-  snprintf_func(buf, sizeof(buf), "(printf 'hdr:' && cat \"%s\") >\"%s\"",
-                TEST_SOURCE_FILE, TEST_COPY_FILE);
-  if ((ret = do_cmd(stream, buf))) {
-    return ret;
-  }
-  const unsigned windows[] = {16U << 20, XD3_MINSRCWINSZ};
-  for (i = 0; i < SIZEOF_ARRAY(windows); ++i) {
-    test_unlink(TEST_RECON_FILE);
-    snprintf_func(buf, sizeof(buf),
-                  "(dd bs=4 count=1 of=/dev/null 2>/dev/null && "
-                  "\"%s\" -d -B %u -s - \"%s\" \"%s\") <\"%s\"",
-                  program_name, windows[i], TEST_DELTA_FILE, TEST_RECON_FILE,
-                  TEST_COPY_FILE);
-    if ((ret = do_cmd(stream, buf)) ||
-        (ret = test_compare_files(TEST_TARGET_FILE, TEST_RECON_FILE))) {
-      return ret;
-    }
-  }
-
-#if XD3_ARMOR
-  snprintf_func(buf, sizeof(buf),
-                "(dd bs=4 count=1 of=/dev/null 2>/dev/null && "
-                "\"%s\" -e -f -s - \"%s\" \"%s\") <\"%s\" 2>\"%s\"",
-                program_name, TEST_TARGET_FILE, TEST_DELTA_FILE, TEST_COPY_FILE,
-                vlog);
-  if ((ret = do_fail(stream, buf))) {
-    return ret;
-  }
-  snprintf_func(buf, sizeof(buf), "grep -q 'use -a to encode' \"%s\"", vlog);
-  if ((ret = do_cmd(stream, buf))) {
-    return ret;
-  }
-#endif
 
   test_unlink(vlog);
   test_cleanup();

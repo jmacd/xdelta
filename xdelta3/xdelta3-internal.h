@@ -118,10 +118,9 @@ struct _main_file {
   xoff_t nread;                   /* for input position */
   xoff_t nwrite;                  /* for output position */
   uint8_t *snprintf_buf;          /* internal snprintf() use */
-  int size_known;
-  xoff_t source_start;    /* physical offset of logical source byte 0 */
-  xoff_t source_position; /* for avoiding seek in getblk_func */
-  int seek_failed;        /* after seek fails once, try FIFO */
+  int size_known;                 /* Set by main_set_souze */
+  xoff_t source_position;         /* for avoiding seek in getblk_func */
+  int seek_failed;                /* after seek fails once, try FIFO */
 };
 
 #ifndef UINT32_MAX

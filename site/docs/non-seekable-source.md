@@ -18,11 +18,6 @@ source-command | xdelta3 -d -s - delta.vcdiff target
 The source and the primary input cannot both use standard input. Use `./-` to
 refer to a literal file named `-`.
 
-If standard input is a redirected regular file and the caller has already read
-a prefix, `-s -` uses the remaining bytes as the source. COPY offsets start at
-the first unread byte, and the decoder can still seek within that part of the
-file. Use `-a` when encoding from this position: armor hashes whole files.
-
 ## Details
 
 Using the encoder's `-B` value or a larger one is sufficient to decode from a

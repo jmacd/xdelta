@@ -300,29 +300,12 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
     sfile->realname = sfile->filename;
     sfile->nread = 0;
   } else {
-    int from_stdin = strcmp(sfile->filename, "-") == 0;
-    if (from_stdin) {
+    if (strcmp(sfile->filename, "-") == 0) {
       main_file_set_stdin(sfile);
     } else if ((ret = main_file_open(sfile, sfile->filename, XO_READ))) {
       return ret;
     }
     sfile->size_known = (main_file_stat(sfile, &source_size) == 0);
-    if (from_stdin && sfile->size_known) {
-      if ((ret = main_file_tell(sfile, &sfile->source_start))) {
-        XPR(NT "cannot determine source stdin position: %s\n",
-            xd3_mainerror(ret));
-        return ret;
-      }
-      source_size -= xd3_min(source_size, sfile->source_start);
-#if XD3_ARMOR
-      /* Reopening stdin by name to hash it would include the skipped prefix. */
-      if (cmd == CMD_ENCODE && !option_no_armor && option_use_appheader &&
-          option_appheader == NULL && sfile->source_start != 0) {
-        XPR(NT "use -a to encode from a positioned stdin source\n");
-        return XD3_INVALID_INPUT;
-      }
-#endif
-    }
   }
   return main_init_source_cache(stream, cmd, sfile, source, source_size);
 }
@@ -389,11 +372,7 @@ static int main_read_seek_source(xd3_stream *stream, xd3_source *source,
   int ret = 0;
 
   if (!sfile->seek_failed) {
-    if (XOFF_T_OVERFLOW(sfile->source_start, pos)) {
-      stream->msg = "source seek offset overflow";
-      return XD3_INVALID_INPUT;
-    }
-    ret = main_file_seek(sfile, sfile->source_start + pos);
+    ret = main_file_seek(sfile, pos);
 
     if (ret == 0) {
       sfile->source_position = pos;

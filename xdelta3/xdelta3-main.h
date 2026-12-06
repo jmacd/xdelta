@@ -434,7 +434,6 @@ static int main_get_appheader(xd3_stream *stream, main_file *ifile,
 static int main_getblk_func(xd3_stream *stream, xd3_source *source,
                             xoff_t blkno);
 static void main_file_set_stdin(main_file *xfile);
-static int main_file_tell(main_file *xfile, xoff_t *pos);
 static int main_file_seek(main_file *xfile, xoff_t pos);
 static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
                                    size_t *nread);
@@ -1325,20 +1324,18 @@ static int xd3_win32_io(HANDLE file, uint8_t *buf, size_t size,
     DWORD nremain = xd3_io_chunk_size(size - nproc);
     if (!transfer(file, buf + nproc, nremain, &nproc2)) {
       ret = get_errno();
-      if (nread == NULL ||
-          (ret != ERROR_HANDLE_EOF && ret != ERROR_BROKEN_PIPE)) {
+      if (ret != ERROR_HANDLE_EOF && ret != ERROR_BROKEN_PIPE) {
         return ret;
       }
-      break;
+      /* By falling through here, we'll break this loop in the
+       * read case in case of eof or broken pipe. */
     }
 
-    if (nproc2 == 0) {
-      if (nread == NULL) {
-        return ERROR_WRITE_FAULT;
-      }
+    nproc += nproc2;
+
+    if (nread != NULL && nproc2 == 0) {
       break;
     }
-    nproc += nproc2;
   }
   if (nread != NULL) {
     (*nread) = nproc;
@@ -1419,47 +1416,13 @@ int main_file_write(main_file *ofile, uint8_t *buf, usize_t size,
   return ret;
 }
 
-static int main_file_tell(main_file *xfile, xoff_t *pos) {
-#if XD3_WIN32
-  LONG high = 0;
-  DWORD low;
-  SetLastError(NO_ERROR);
-  low = SetFilePointer(xfile->file, 0, &high, FILE_CURRENT);
-  if (low == INVALID_SET_FILE_POINTER && GetLastError() != NO_ERROR) {
-    return get_errno();
-  }
-  uint64_t offset = ((uint64_t)(DWORD)high << 32) | low;
-#else
-#if XD3_STDIO && defined(_WIN32)
-  int64_t offset = _ftelli64(xfile->file);
-#elif XD3_STDIO
-  long offset = ftell(xfile->file);
-#else
-  off_t offset = lseek(xfile->file, 0, SEEK_CUR);
-#endif
-  if (offset < 0) {
-    return get_errno();
-  }
-#endif
-  if ((uint64_t)(xoff_t)offset != (uint64_t)offset) {
-    return XD3_INVALID_INPUT;
-  }
-  *pos = (xoff_t)offset;
-  return 0;
-}
-
 static int main_file_seek(main_file *xfile, xoff_t pos) {
   int ret = 0;
 
 #if XD3_STDIO
-#ifdef _WIN32
-  if (_fseeki64(xfile->file, (int64_t)pos, SEEK_SET) != 0) {
-#else
-  if (pos > (xoff_t)LONG_MAX) {
-    return XD3_INVALID_INPUT;
-  }
+  /* Note: fseek's offset is long, which is 32-bit on Windows; the
+   * XD3_WIN32 path uses 64-bit seeks for large files. */
   if (fseek(xfile->file, (long)pos, SEEK_SET) != 0) {
-#endif
     ret = get_errno();
   }
 
@@ -2718,7 +2681,6 @@ static int main_secondary_decompress_check(main_file *file, uint8_t *input_buf,
     }
 
     file->size_known = 0;
-    file->source_start = 0; /* The decompressed stream starts at byte zero. */
     return main_input_decompress_setup(decompressor, file, input_buf,
                                        input_size, check_buf, XD3_ALLOCSIZE,
                                        check_nread, nread);
