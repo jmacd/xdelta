@@ -296,9 +296,9 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
   int ret;
 
   if (allow_fake_source) {
-    /* TODO: refactor
-     * TOOLS/recode-specific: Check "allow_fake_source" mode looks
-     * broken now. */
+    /* printhdr, printhdrs, printdelta, and recode decode without emitting
+     * target bytes, so a placeholder source of empty blocks lets them read
+     * source-copy windows without -s. */
     sfile->mode = XO_READ;
     sfile->realname = sfile->filename;
     sfile->nread = 0;
