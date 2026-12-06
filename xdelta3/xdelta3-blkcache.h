@@ -296,6 +296,9 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
   int ret;
 
   if (allow_fake_source) {
+    /* TODO: refactor
+     * TOOLS/recode-specific: Check "allow_fake_source" mode looks
+     * broken now. */
     sfile->mode = XO_READ;
     sfile->realname = sfile->filename;
     sfile->nread = 0;

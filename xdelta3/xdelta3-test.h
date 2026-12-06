@@ -752,6 +752,7 @@ fail:
 
 #if SIZEOF_SIZE_T == 8
 #if XD3_WIN32
+/* FILE carries a DWORD * that records the requested transfer size. */
 static BOOL test_win32_no_progress(HANDLE file, uint8_t *buf, DWORD size,
                                    DWORD *done) {
   *(DWORD *)file = size;
