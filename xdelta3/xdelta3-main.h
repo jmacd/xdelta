@@ -474,6 +474,8 @@ static const char *xprintf_callback_text(const char *buf, size_t capacity,
   return len >= 0 && (size_t)len < capacity ? buf : xprintf_error;
 }
 
+static void main_vprint(FILE *out, const char *fmt, va_list args)
+    PRINTF_ATTRIBUTE(2, 0);
 static void main_vprint(FILE *out, const char *fmt, va_list args) {
   if (xprintf_message_func == NULL) {
     if (vfprintf(out, fmt, args) < 0) {

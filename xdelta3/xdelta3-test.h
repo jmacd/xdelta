@@ -35,7 +35,6 @@ struct mtrand {
 int test_compare_files(const char *tgt, const char *rec);
 void mt_init(mtrand *mt, uint32_t seed);
 uint32_t mt_random(mtrand *mt);
-int test_setup(void);
 
 /* The Mersenne Twister code used herein is code to Michael Brundage.  Thanks!
  * http://www.qbrundage.com/michaelb/pubs/essays/random_number_generation.html
@@ -251,42 +250,62 @@ static void test_unlink(char *file) {
   }
 }
 
+static const struct {
+  char *path;
+  const char *kind;
+} test_files[] = {
+    {TEST_TARGET_FILE, "target"}, {TEST_SOURCE_FILE, "source"},
+    {TEST_DELTA_FILE, "delta"},   {TEST_RECON_FILE, "recon"},
+    {TEST_RECON2_FILE, "recon2"}, {TEST_COPY_FILE, "copy"},
+    {TEST_NOPERM_FILE, "noperm"},
+};
+
 static void test_cleanup(void) {
-#if 1
-  test_unlink(TEST_TARGET_FILE);
-  test_unlink(TEST_SOURCE_FILE);
-  test_unlink(TEST_DELTA_FILE);
-  test_unlink(TEST_RECON_FILE);
-  test_unlink(TEST_RECON2_FILE);
-  test_unlink(TEST_COPY_FILE);
-  test_unlink(TEST_NOPERM_FILE);
-#endif
+  for (size_t i = 0; i < SIZEOF_ARRAY(test_files); i++) {
+    test_unlink(test_files[i].path);
+  }
 }
 
-int test_setup(void) {
-  static int x = 0;
-  int pid = (int)xd3_test_getpid();
-  const char *tmp = test_tmpdir();
-  x++;
+static int test_format_paths(char paths[][TESTFILESIZE], const char *tmp,
+                             int pid, unsigned int seq) {
+  for (size_t i = 0; i < SIZEOF_ARRAY(test_files); i++) {
+    int len = snprintf_func(paths[i], sizeof(paths[i]), "%s/xdtest.%d.%s.%u",
+                            tmp, pid, test_files[i].kind, seq);
+    if (len < 0 || (size_t)len >= sizeof(paths[i])) {
+      return XD3_INTERNAL;
+    }
+  }
+  return 0;
+}
 
+static int test_setup(xd3_stream *stream) {
+  static unsigned int seq;
+  char next[SIZEOF_ARRAY(test_files)][TESTFILESIZE];
+  int ret =
+      test_format_paths(next, test_tmpdir(), (int)xd3_test_getpid(), ++seq);
+  if (ret != 0) {
+    stream->msg = "could not format complete scratch filename";
+    return ret;
+  }
+  /* Only publish names to cleanup after every path has fit. */
   test_cleanup();
-
-  snprintf_func(TEST_TARGET_FILE, TESTFILESIZE, "%s/xdtest.%d.target.%d", tmp,
-                pid, x);
-  snprintf_func(TEST_SOURCE_FILE, TESTFILESIZE, "%s/xdtest.%d.source.%d", tmp,
-                pid, x);
-  snprintf_func(TEST_DELTA_FILE, TESTFILESIZE, "%s/xdtest.%d.delta.%d", tmp,
-                pid, x);
-  snprintf_func(TEST_RECON_FILE, TESTFILESIZE, "%s/xdtest.%d.recon.%d", tmp,
-                pid, x);
-  snprintf_func(TEST_RECON2_FILE, TESTFILESIZE, "%s/xdtest.%d.recon2.%d", tmp,
-                pid, x);
-  snprintf_func(TEST_COPY_FILE, TESTFILESIZE, "%s/xdtest.%d.copy.%d", tmp, pid,
-                x);
-  snprintf_func(TEST_NOPERM_FILE, TESTFILESIZE, "%s/xdtest.%d.noperm.%d", tmp,
-                pid, x);
-
+  for (size_t i = 0; i < SIZEOF_ARRAY(test_files); i++) {
+    memcpy(test_files[i].path, next[i], strlen(next[i]) + 1);
+  }
   test_cleanup();
+  return 0;
+}
+
+static int test_scratch_path_lengths(xd3_stream *stream, int ignore) {
+  char paths[SIZEOF_ARRAY(test_files)][TESTFILESIZE];
+  char dir[TESTFILESIZE];
+  size_t exact = sizeof(dir) - sizeof("/xdtest.1.target.1");
+  memset(dir, 'd', sizeof(dir));
+  dir[exact] = '\0';
+  CHECK(test_format_paths(paths, dir, 1, 1) == 0);
+  dir[exact] = 'd';
+  dir[exact + 1] = '\0';
+  CHECK(test_format_paths(paths, dir, 1, 1) != 0);
   return 0;
 }
 
@@ -1850,7 +1869,7 @@ fail:
 
 #if SHELL_TESTS
 
-/* For each pair of command templates in the array below, test that
+/* For each pair of argument lists in the array below, test that
  * encoding and decoding commands work.  Also check for the expected
  * size delta, which should be approximately TEST_ADD_RATIO times the
  * file size created by test_make_inputs.  Due to differences in the
@@ -1865,44 +1884,33 @@ static int test_command_line_arguments(xd3_stream *stream, int ignore) {
     return XD3_INTERNAL;
   }
 
-  static const char *cmdpairs[] = {
+  static const struct {
+    const char *encode_opts, *decode_opts, *input_prefix, *output_prefix;
+  } cmdpairs[] = {
       /* standard input, output */
-      "%s %s -A < %s > %s",
-      "%s -d < %s > %s",
-      "%s %s -A -e < %s > %s",
-      "%s -d < %s > %s",
-      "%s %s -A= encode < %s > %s",
-      "%s decode < %s > %s",
-      "%s %s -A -q encode < %s > %s",
-      "%s -qdq < %s > %s",
+      {"-A", "-d", "< ", "> "},
+      {"-A -e", "-d", "< ", "> "},
+      {"-A= encode", "decode", "< ", "> "},
+      {"-A -q encode", "-qdq", "< ", "> "},
 
       /* file input, standard output */
-      "%s %s -A= %s > %s",
-      "%s -d %s > %s",
-      "%s %s -A -e %s > %s",
-      "%s -d %s > %s",
-      "%s %s encode -A= %s > %s",
-      "%s decode %s > %s",
+      {"-A=", "-d", "", "> "},
+      {"-A -e", "-d", "", "> "},
+      {"encode -A=", "decode", "", "> "},
 
       /* file input, output */
-      "%s %s -A= %s %s",
-      "%s -d %s %s",
-      "%s %s -A -e %s %s",
-      "%s -d %s %s",
-      "%s %s -A= encode %s %s",
-      "%s decode %s %s",
+      {"-A=", "-d", "", ""},
+      {"-A -e", "-d", "", ""},
+      {"-A= encode", "decode", "", ""},
 
       /* option placement */
-      "%s %s -A -f %s %s",
-      "%s -f -d %s %s",
-      "%s %s -e -A= %s %s",
-      "%s -d -f %s %s",
-      "%s %s -f encode -A= %s %s",
-      "%s -f decode -f %s %s",
+      {"-A -f", "-f -d", "", ""},
+      {"-e -A=", "-d -f", "", ""},
+      {"-f encode -A=", "-f decode -f", "", ""},
   };
 
   char ecmd[TESTBUFSIZE], dcmd[TESTBUFSIZE];
-  int pairs = SIZEOF_ARRAY(cmdpairs) / 2;
+  int pairs = SIZEOF_ARRAY(cmdpairs);
   xoff_t tsize;
   xoff_t dsize;
   double ratio;
@@ -1910,15 +1918,24 @@ static int test_command_line_arguments(xd3_stream *stream, int ignore) {
   mt_init(&static_mtrand, 0x9f73f7fc);
 
   for (i = 0; i < pairs; i += 1) {
-    test_setup();
-    if ((ret = test_make_inputs(stream, NULL, &tsize))) {
+    if ((ret = test_setup(stream)) ||
+        (ret = test_make_inputs(stream, NULL, &tsize))) {
       return ret;
     }
 
-    snprintf_func(ecmd, TESTBUFSIZE, cmdpairs[2 * i], program_name,
-                  test_softcfg_str, TEST_TARGET_FILE, TEST_DELTA_FILE);
-    snprintf_func(dcmd, TESTBUFSIZE, cmdpairs[2 * i + 1], program_name,
-                  TEST_DELTA_FILE, TEST_RECON_FILE);
+    int elen = snprintf_func(
+        ecmd, sizeof(ecmd), "%s %s %s %s%s %s%s", program_name,
+        test_softcfg_str, cmdpairs[i].encode_opts, cmdpairs[i].input_prefix,
+        TEST_TARGET_FILE, cmdpairs[i].output_prefix, TEST_DELTA_FILE);
+    int dlen = snprintf_func(dcmd, sizeof(dcmd), "%s %s %s%s %s%s",
+                             program_name, cmdpairs[i].decode_opts,
+                             cmdpairs[i].input_prefix, TEST_DELTA_FILE,
+                             cmdpairs[i].output_prefix, TEST_RECON_FILE);
+    if (elen < 0 || (size_t)elen >= sizeof(ecmd) || dlen < 0 ||
+        (size_t)dlen >= sizeof(dcmd)) {
+      stream->msg = "could not format complete test command";
+      return XD3_INTERNAL;
+    }
 
     /* Encode and decode. */
     if ((ret = system(ecmd)) != 0) {
@@ -2026,9 +2043,8 @@ static int test_recode_command2(xd3_stream *stream, int has_source, int variant,
   xoff_t tsize, ssize;
   int ret;
 
-  test_setup();
-
-  if ((ret = test_make_inputs(stream, has_source ? &ssize : NULL, &tsize))) {
+  if ((ret = test_setup(stream)) ||
+      (ret = test_make_inputs(stream, has_source ? &ssize : NULL, &tsize))) {
     return ret;
   }
 
@@ -2160,9 +2176,8 @@ static int test_secondary_lzma_default(xd3_stream *stream, int ignore) {
   char ecmd[TESTBUFSIZE];
   int ret;
 
-  test_setup();
-
-  if ((ret = test_make_inputs(stream, NULL, NULL))) {
+  if ((ret = test_setup(stream)) ||
+      (ret = test_make_inputs(stream, NULL, NULL))) {
     return ret;
   }
 
@@ -2302,8 +2317,8 @@ static int test_source_decompression(xd3_stream *stream, int ignore) {
 
   mt_init(&static_mtrand, 0x9f73f7fc);
 
-  test_setup();
-  if ((ret = test_make_inputs(stream, NULL, NULL))) {
+  if ((ret = test_setup(stream)) ||
+      (ret = test_make_inputs(stream, NULL, NULL))) {
     return ret;
   }
 
@@ -2413,7 +2428,9 @@ static int test_force_behavior(xd3_stream *stream, int ignore) {
   char buf[TESTBUFSIZE];
 
   /* Create empty target file */
-  test_setup();
+  if ((ret = test_setup(stream))) {
+    return ret;
+  }
   snprintf_func(buf, TESTBUFSIZE, "cp /dev/null %s", TEST_TARGET_FILE);
   if ((ret = do_cmd(stream, buf))) {
     return ret;
@@ -2450,7 +2467,9 @@ static int test_stdout_behavior(xd3_stream *stream, int ignore) {
   int ret;
   char buf[TESTBUFSIZE];
 
-  test_setup();
+  if ((ret = test_setup(stream))) {
+    return ret;
+  }
   snprintf_func(buf, TESTBUFSIZE, "cp /dev/null %s", TEST_TARGET_FILE);
   if ((ret = do_cmd(stream, buf))) {
     return ret;
@@ -2494,7 +2513,9 @@ static int test_no_output(xd3_stream *stream, int ignore) {
   int ret;
   char buf[TESTBUFSIZE];
 
-  test_setup();
+  if ((ret = test_setup(stream))) {
+    return ret;
+  }
 
   snprintf_func(buf, TESTBUFSIZE, "touch %s && chmod 0000 %s", TEST_NOPERM_FILE,
                 TEST_NOPERM_FILE);
@@ -2552,7 +2573,9 @@ static int test_appheader(xd3_stream *stream, int ignore) {
   main_file apphead_file;
   main_file other_file;
   xoff_t ssize, tsize;
-  test_setup();
+  if ((ret = test_setup(stream))) {
+    return ret;
+  }
 
   if (main_apphead_string("dir/file", &name) != 0 ||
       strcmp(name, "file") != 0 ||
@@ -2709,8 +2732,8 @@ static int test_armor(xd3_stream *stream, int ignore) {
   char forged[TESTFILESIZE + sizeof(".forged")];
   xoff_t ssize, tsize;
 
-  test_setup();
-  if ((ret = test_make_inputs(stream, &ssize, &tsize))) {
+  if ((ret = test_setup(stream)) ||
+      (ret = test_make_inputs(stream, &ssize, &tsize))) {
     return ret;
   }
 
@@ -3018,8 +3041,8 @@ static int test_srcwin_clamp(xd3_stream *stream, int ignore) {
   char vlog[TESTFILESIZE + sizeof(".vlog")];
   xoff_t ssize, tsize;
 
-  test_setup();
-  if ((ret = test_make_inputs(stream, &ssize, &tsize))) {
+  if ((ret = test_setup(stream)) ||
+      (ret = test_make_inputs(stream, &ssize, &tsize))) {
     return ret;
   }
 
@@ -3064,8 +3087,8 @@ static int test_srcwin_minimum(xd3_stream *stream, int ignore) {
   xoff_t ssize;
   usize_t i;
 
-  test_setup();
-  if ((ret = test_make_inputs(stream, &ssize, NULL))) {
+  if ((ret = test_setup(stream)) ||
+      (ret = test_make_inputs(stream, &ssize, NULL))) {
     return ret;
   }
 
@@ -3126,7 +3149,9 @@ static int test_srcwin_split(xd3_stream *stream, int ignore) {
   uint8_t *data;
   usize_t i;
 
-  test_setup();
+  if ((ret = test_setup(stream))) {
+    return ret;
+  }
   if ((data = (uint8_t *)malloc(chunk * nchunks)) == NULL) {
     stream->msg = "srcwin: fixture allocation failed";
     return ENOMEM;
@@ -3962,7 +3987,7 @@ int xd3_selftest(void) {
     xd3_config config;                                                         \
     xd3_init_config(&config, flags);                                           \
     XPR(NT "testing " #fn "%s...", flags ? (" (" #flags ")") : "");            \
-    if ((ret = xd3_config_stream(&stream, &config) == 0) &&                    \
+    if ((ret = xd3_config_stream(&stream, &config)) == 0 &&                    \
         (ret = test_##fn(&stream, arg)) == 0) {                                \
       XPR(NTR " success\n");                                                   \
     } else {                                                                   \
@@ -3979,6 +4004,7 @@ int xd3_selftest(void) {
   DO_TEST(random_numbers, 0, 0);
   DO_TEST(printf_xoff, 0, 0);
   DO_TEST(printf_diagnostic, 0, 0);
+  DO_TEST(scratch_path_lengths, 0, 0);
 
   DO_TEST(decode_integer_end_of_input, 0, 0);
   DO_TEST(decode_integer_overflow, 0, 0);
