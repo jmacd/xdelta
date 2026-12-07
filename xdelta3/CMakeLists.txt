@@ -333,6 +333,12 @@ if(XD3_BUILD_TESTS)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/secondary_verbose_test.cmake)
 
   if(WIN32)
+    add_test(NAME xdelta3_windows_output_identity
+      COMMAND ${CMAKE_COMMAND}
+        -DXDELTA=$<TARGET_FILE:xdelta3>
+        -DDECODER=$<TARGET_FILE:xdelta3decode>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/output-identity-test
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/windows_output_identity.cmake)
     add_test(NAME xdelta3_unicode_paths
       COMMAND ${CMAKE_COMMAND}
         -DXDELTA=$<TARGET_FILE:xdelta3>
