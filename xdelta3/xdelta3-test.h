@@ -2460,6 +2460,38 @@ static int test_force_behavior(xd3_stream *stream, int ignore) {
   return 0;
 }
 
+#ifndef _WIN32
+static int test_output_input_identity(xd3_stream *stream, int ignore) {
+  struct stat inputs[2] = {0};
+  main_file ofile;
+  char got[4];
+  int ret;
+  if ((ret = test_setup(stream))) {
+    return ret;
+  }
+  FILE *input = fopen(TEST_TARGET_FILE, "w+b");
+  CHECK(input != NULL);
+  CHECK(fwrite("keep", 1, sizeof(got), input) == sizeof(got));
+  CHECK(fflush(input) == 0);
+  CHECK(link(TEST_TARGET_FILE, TEST_COPY_FILE) == 0);
+  main_file_init(&ofile);
+  ofile.filename = TEST_COPY_FILE;
+
+  for (size_t i = 0; i < SIZEOF_ARRAY(inputs); i++) {
+    CHECK(fstat(fileno(input), &inputs[i]) == 0);
+    CHECK(main_open_named_output(&ofile, inputs) == EINVAL);
+    CHECK(!main_file_isopen(&ofile));
+    CHECK(pread(fileno(input), got, sizeof(got), 0) == sizeof(got));
+    CHECK(memcmp(got, "keep", sizeof(got)) == 0);
+    memset(&inputs[i], 0, sizeof(inputs[i]));
+  }
+
+  CHECK(fclose(input) == 0);
+  test_cleanup();
+  return 0;
+}
+#endif
+
 /* This checks the proper operation of the -c flag.  When specified
  * the default output becomes stdout, otherwise the input must be
  * provided (encode) or it may be defaulted (decode w/ app header). */
@@ -4048,6 +4080,9 @@ int xd3_selftest(void) {
 
 #if SHELL_TESTS
   DO_TEST(force_behavior, 0, 0);
+#ifndef _WIN32
+  DO_TEST(output_input_identity, 0, 0);
+#endif
   DO_TEST(stdout_behavior, 0, 0);
   DO_TEST(no_output, 0, 0);
   DO_TEST(appheader, 0, 0);

@@ -116,14 +116,13 @@ int xsnprintf_func(char *str, size_t n, const char *fmt, ...) {
 #define XD3_LIB_ERRMSG(stream, ret)                                            \
   "%s: %s\n", xd3_errstring(stream), xd3_mainerror(ret)
 
-#if XD3_POSIX
+#if XD3_POSIX || !defined(_WIN32)
 #include <unistd.h> /* close, read, write... */
 #include <sys/types.h>
 #include <fcntl.h>
 #endif
 
 #ifndef _WIN32
-#include <unistd.h>   /* lots */
 #include <sys/time.h> /* gettimeofday() */
 #include <sys/stat.h> /* stat() and fstat() */
 #if defined(__linux__)
@@ -434,6 +433,7 @@ static int main_get_appheader(xd3_stream *stream, main_file *ifile,
 static int main_getblk_func(xd3_stream *stream, xd3_source *source,
                             xoff_t blkno);
 static void main_file_set_stdin(main_file *xfile);
+static int main_input_identity(main_file *file, struct stat *identity);
 static int main_file_seek(main_file *xfile, xoff_t pos);
 static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
                                    size_t *nread);
@@ -1008,6 +1008,18 @@ static int main_atou(const char *arg, usize_t *uo, usize_t low, usize_t high,
     (f)->filename = "(stdin)";                                                 \
   }
 #endif
+
+static int main_input_identity(main_file *file, struct stat *identity) {
+#ifndef _WIN32
+  if (fstat(XFNO(file), identity) != 0) {
+    int ret = get_errno();
+    XPR(NT "cannot identify input %s: %s\n", file->filename,
+        xd3_mainerror(ret));
+    return ret;
+  }
+#endif
+  return 0;
+}
 
 void main_file_init(main_file *xfile) {
   memset(xfile, 0, sizeof(*xfile));
@@ -3439,10 +3451,61 @@ static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
   return main_file_read(file, buf, size, nread, "input read failed");
 }
 
+#ifndef _WIN32
+static int main_open_named_output(main_file *ofile,
+                                  const struct stat inputs[2]) {
+  const char *name = ofile->filename;
+  struct stat output;
+  int ret;
+  int fd = open(name, O_WRONLY | O_CREAT, 0666);
+  if (fd < 0 || fstat(fd, &output) != 0) {
+    ret = get_errno();
+    goto fail;
+  }
+  if (S_ISREG(output.st_mode)) {
+    for (size_t i = 0; i < 2; i++) {
+      if (S_ISREG(inputs[i].st_mode) && output.st_dev == inputs[i].st_dev &&
+          output.st_ino == inputs[i].st_ino) {
+        XPR(NT "refusing to overwrite an input file: %s\n", name);
+        ret = EINVAL;
+        goto close_fd;
+      }
+    }
+    /* Truncate the descriptor we checked, without looking up the name again. */
+    if (ftruncate(fd, 0) != 0) {
+      ret = get_errno();
+      goto fail;
+    }
+  }
+#if XD3_STDIO
+  ofile->file = fdopen(fd, "wb");
+  if (ofile->file == NULL) {
+    ret = get_errno();
+    goto fail;
+  }
+#else
+  ofile->file = fd;
+#endif
+  ofile->mode = XO_WRITE;
+  ofile->realname = name;
+  return 0;
+
+fail:
+  if (!option_quiet) {
+    XPR(NT "cannot open output %s: %s\n", name, xd3_mainerror(ret));
+  }
+close_fd:
+  if (fd >= 0 && close(fd) != 0) {
+    XPR(NT "cannot close output %s: %s\n", name, xd3_mainerror(get_errno()));
+  }
+  return ret;
+}
+#endif
+
 /* Open the main output file, sets a default file name, initiate
  * recompression.  This function is expected to fprint any error
  * messages. */
-static int main_open_output(xd3_stream *stream, main_file *ofile) {
+static int main_open_output(main_file *ofile, const struct stat inputs[2]) {
   int ret;
 
   if (option_no_output) {
@@ -3464,7 +3527,12 @@ static int main_open_output(xd3_stream *stream, main_file *ofile) {
       return EEXIST;
     }
 
-    if ((ret = main_file_open(ofile, ofile->filename, XO_WRITE))) {
+#ifdef _WIN32
+    ret = main_file_open(ofile, ofile->filename, XO_WRITE);
+#else
+    ret = main_open_named_output(ofile, inputs);
+#endif
+    if (ret != 0) {
       return ret;
     }
 
@@ -3534,6 +3602,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
   int stream_flags = 0;
   xd3_config config;
   xd3_source source;
+  struct stat inputs[2] = {0};
   xoff_t last_total_in = 0;
   xoff_t last_total_out = 0;
   long start_time;
@@ -3700,6 +3769,11 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
   }
 #endif
 
+  /* Record the original inputs before external decompression can replace
+   * their descriptors with pipes. */
+  if ((ret = main_input_identity(ifile, &inputs[0]))) {
+    goto cleanup;
+  }
   main_bsize = winsize = main_get_winsize(ifile);
 
   if ((main_bdata = (uint8_t *)main_bufalloc(winsize)) == NULL) {
@@ -3728,7 +3802,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
     /* When not decoding, set source now.  The decoder delays this
      * step until XD3_GOTHEADER. */
     if (sfile && sfile->filename != NULL) {
-      if ((ret = main_set_source(&stream, cmd, sfile, &source))) {
+      if ((ret = main_set_source(&stream, cmd, sfile, &source, &inputs[1]))) {
         goto cleanup;
       }
 
@@ -3741,7 +3815,8 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
     if (sfile->filename == NULL) {
       allow_fake_source = 1;
       sfile->filename = "<placeholder>";
-      if ((ret = main_set_source(&stream, cmd, sfile, &source)) != 0) {
+      if ((ret = main_set_source(&stream, cmd, sfile, &source, &inputs[1])) !=
+          0) {
         goto cleanup;
       }
     }
@@ -3809,7 +3884,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
 
         /* Now open the source file. */
         if ((sfile->filename != NULL) &&
-            (ret = main_set_source(&stream, cmd, sfile, &source))) {
+            (ret = main_set_source(&stream, cmd, sfile, &source, &inputs[1]))) {
           goto cleanup;
         }
 
@@ -3899,7 +3974,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
        * windows, but I can't think of any reason not to delay
        * open.) */
       if (ofile != NULL && !main_file_isopen(ofile) &&
-          (ret = main_open_output(&stream, ofile)) != 0) {
+          (ret = main_open_output(ofile, inputs)) != 0) {
         goto cleanup;
       }
 
