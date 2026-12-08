@@ -868,6 +868,31 @@ static int test_large_io_chunk(xd3_stream *stream, int unused) {
 #endif
 
 #if XD3_WIN32
+static BOOL WINAPI test_win32_file_id_info(HANDLE file, int info_class,
+                                           LPVOID info, DWORD size) {
+  if (info_class != MAIN_FILE_ID_INFO || size != sizeof(main_windows_file_id)) {
+    SetLastError(ERROR_BAD_LENGTH);
+    return FALSE;
+  }
+  memcpy(info, file, size);
+  return TRUE;
+}
+
+static int test_win32_file_identity(xd3_stream *stream, int unused) {
+  main_windows_file_id a = {0}, b = {0};
+  int same;
+  CHECK(main_windows_same_file(&a, &b, test_win32_file_id_info, &same) == 0 &&
+        same);
+  b.id[15] = 1;
+  CHECK(main_windows_same_file(&a, &b, test_win32_file_id_info, &same) == 0 &&
+        !same);
+  b = a;
+  b.volume = (ULONGLONG)1 << 32;
+  CHECK(main_windows_same_file(&a, &b, test_win32_file_id_info, &same) == 0 &&
+        !same);
+  return 0;
+}
+
 static BOOL test_win32_stalled_transfer(HANDLE file, uint8_t *buf, DWORD size,
                                         DWORD *done) {
   DWORD *next_error = (DWORD *)file;
@@ -4075,6 +4100,7 @@ int xd3_selftest(void) {
   DO_TEST(large_io_chunk, 0, 0);
 #endif
 #if XD3_WIN32
+  DO_TEST(win32_file_identity, 0, 0);
   DO_TEST(win32_pipe_io, 0, 0);
   DO_TEST(win32_error_message, 0, 0);
 #endif

@@ -1021,8 +1021,7 @@ static int main_atou(const char *arg, usize_t *uo, usize_t low, usize_t high,
 #endif
 
 #ifdef _WIN32
-static int main_windows_disk_info(HANDLE handle,
-                                  BY_HANDLE_FILE_INFORMATION *info, int *disk) {
+static int main_windows_is_disk(HANDLE handle, int *disk) {
   SetLastError(NO_ERROR);
   switch (GetFileType(handle)) {
   case FILE_TYPE_CHAR:
@@ -1031,10 +1030,60 @@ static int main_windows_disk_info(HANDLE handle,
     return 0;
   case FILE_TYPE_DISK:
     *disk = 1;
-    return GetFileInformationByHandle(handle, info) ? 0 : get_errno();
+    return 0;
   default:
     return get_errno();
   }
+}
+
+/* The default Windows target predates GetFileInformationByHandleEx and the
+ * SDK declarations for FileIdInfo (18) and its FILE_ID_INFO result. */
+enum { MAIN_FILE_ID_INFO = 18 };
+typedef struct {
+  ULONGLONG volume;
+  BYTE id[16];
+} main_windows_file_id;
+typedef BOOL(WINAPI *main_file_info_ex)(HANDLE, int, LPVOID, DWORD);
+
+static int main_windows_load_file_info_ex(main_file_info_ex *get_info) {
+  HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+  if (kernel == NULL) {
+    return get_errno();
+  }
+  FARPROC proc = GetProcAddress(kernel, "GetFileInformationByHandleEx");
+  if (proc == NULL && GetLastError() != ERROR_PROC_NOT_FOUND) {
+    return get_errno();
+  }
+  memcpy(get_info, &proc, sizeof(*get_info));
+  return 0;
+}
+
+static int main_windows_same_file(HANDLE a, HANDLE b,
+                                  main_file_info_ex get_info, int *same) {
+  if (get_info != NULL) {
+    main_windows_file_id x, y;
+    if (get_info(a, MAIN_FILE_ID_INFO, &x, sizeof(x)) &&
+        get_info(b, MAIN_FILE_ID_INFO, &y, sizeof(y))) {
+      *same = x.volume == y.volume && memcmp(x.id, y.id, sizeof(x.id)) == 0;
+      return 0;
+    }
+    int ret = get_errno();
+    if (ret != ERROR_INVALID_PARAMETER && ret != ERROR_INVALID_FUNCTION &&
+        ret != ERROR_NOT_SUPPORTED && ret != ERROR_CALL_NOT_IMPLEMENTED) {
+      return ret;
+    }
+  }
+
+  /* If either handle lacks FileIdInfo, compare both in the legacy format. */
+  BY_HANDLE_FILE_INFORMATION x, y;
+  if (!GetFileInformationByHandle(a, &x) ||
+      !GetFileInformationByHandle(b, &y)) {
+    return get_errno();
+  }
+  *same = x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
+          x.nFileIndexHigh == y.nFileIndexHigh &&
+          x.nFileIndexLow == y.nFileIndexLow;
+  return 0;
 }
 #endif
 
@@ -3519,23 +3568,31 @@ static int main_open_named_output(main_file *ofile,
   }
 
   if (option_force && open_error == ERROR_ALREADY_EXISTS) {
-    BY_HANDLE_FILE_INFORMATION output;
     int disk;
-    if ((ret = main_windows_disk_info(handle, &output, &disk)) != 0) {
+    if ((ret = main_windows_is_disk(handle, &disk)) != 0) {
       goto fail;
     }
     if (disk) {
+      main_file_info_ex get_info;
+      if ((ret = main_windows_load_file_info_ex(&get_info)) != 0) {
+        goto fail;
+      }
       for (size_t i = 0; i < 2; i++) {
-        BY_HANDLE_FILE_INFORMATION input;
+        int same;
         if (inputs[i] == NULL) {
           continue;
         }
-        if ((ret = main_windows_disk_info(inputs[i], &input, &disk)) != 0) {
+        if ((ret = main_windows_is_disk(inputs[i], &disk)) != 0) {
           goto fail;
         }
-        if (disk && input.dwVolumeSerialNumber == output.dwVolumeSerialNumber &&
-            input.nFileIndexHigh == output.nFileIndexHigh &&
-            input.nFileIndexLow == output.nFileIndexLow) {
+        if (!disk) {
+          continue;
+        }
+        if ((ret = main_windows_same_file(handle, inputs[i], get_info,
+                                          &same)) != 0) {
+          goto fail;
+        }
+        if (same) {
           XPR(NT "refusing to overwrite an input file: %s\n", name);
           ret = ERROR_SHARING_VIOLATION;
           goto close_handle;
