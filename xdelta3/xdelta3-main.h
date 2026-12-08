@@ -1376,26 +1376,26 @@ static BOOL xd3_win32_write(HANDLE file, uint8_t *buf, DWORD size,
 
 static int xd3_win32_io(HANDLE file, uint8_t *buf, size_t size,
                         xd3_win32_func *transfer, size_t *nread) {
-  int ret = 0;
   size_t nproc = 0;
 
   while (nproc < size) {
     DWORD nproc2 = 0;
     DWORD nremain = xd3_io_chunk_size(size - nproc);
     if (!transfer(file, buf + nproc, nremain, &nproc2)) {
-      ret = get_errno();
-      if (ret != ERROR_HANDLE_EOF && ret != ERROR_BROKEN_PIPE) {
+      int ret = get_errno();
+      if (nread == NULL ||
+          (ret != ERROR_HANDLE_EOF && ret != ERROR_BROKEN_PIPE)) {
         return ret;
       }
-      /* By falling through here, we'll break this loop in the
-       * read case in case of eof or broken pipe. */
     }
 
-    nproc += nproc2;
-
-    if (nread != NULL && nproc2 == 0) {
+    if (nproc2 == 0) {
+      if (nread == NULL) {
+        return ERROR_WRITE_FAULT;
+      }
       break;
     }
+    nproc += nproc2;
   }
   if (nread != NULL) {
     (*nread) = nproc;

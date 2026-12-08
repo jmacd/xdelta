@@ -868,6 +868,32 @@ static int test_large_io_chunk(xd3_stream *stream, int unused) {
 #endif
 
 #if XD3_WIN32
+static BOOL test_win32_stalled_transfer(HANDLE file, uint8_t *buf, DWORD size,
+                                        DWORD *done) {
+  DWORD *next_error = (DWORD *)file;
+  DWORD error = *next_error;
+  *next_error = ERROR_INVALID_FUNCTION; /* Fail a retry instead of hanging. */
+  *done = 0;
+  SetLastError(error);
+  return error == ERROR_SUCCESS;
+}
+
+static int test_win32_pipe_io(xd3_stream *stream, int unused) {
+  uint8_t buf;
+  size_t nread = 1;
+  DWORD error = ERROR_BROKEN_PIPE;
+  CHECK(xd3_win32_io(&error, &buf, 1, test_win32_stalled_transfer, NULL) ==
+        ERROR_BROKEN_PIPE);
+  error = ERROR_BROKEN_PIPE;
+  CHECK(xd3_win32_io(&error, &buf, 1, test_win32_stalled_transfer, &nread) ==
+        0);
+  CHECK(nread == 0);
+  error = ERROR_SUCCESS;
+  CHECK(xd3_win32_io(&error, &buf, 1, test_win32_stalled_transfer, NULL) ==
+        ERROR_WRITE_FAULT);
+  return 0;
+}
+
 static int test_win32_error_message(xd3_stream *stream, int unused) {
   const char *message = xd3_mainerror(ERROR_NOT_ENOUGH_MEMORY);
 
@@ -4049,6 +4075,7 @@ int xd3_selftest(void) {
   DO_TEST(large_io_chunk, 0, 0);
 #endif
 #if XD3_WIN32
+  DO_TEST(win32_pipe_io, 0, 0);
   DO_TEST(win32_error_message, 0, 0);
 #endif
   DO_TEST(checksum_step, 0, 0);
