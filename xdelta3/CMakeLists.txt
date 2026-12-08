@@ -184,8 +184,7 @@ set(XD3_INCLUDE_DIRS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Platform I/O selection and feature defines.  On Windows, use the Win32
 # file API and disable features that need a POSIX shell or subprocesses
-# (external compression and the shell-based self tests).  Targets that use
-# the portable C stdio path (xdelta3decode) set their own XD3_STDIO=1.
+# (external compression and the shell-based self tests).
 set(XD3_PLATFORM_DEFS "")
 if(WIN32)
   set(XD3_PLATFORM_DEFS
@@ -268,14 +267,22 @@ endif()
 # ---------------------------------------------------------------------------
 # xdelta3decode - minimal decode-only build (no encoder, no secondary comp.)
 # ---------------------------------------------------------------------------
-add_executable(xdelta3decode xdelta3.c)
-xd3_configure_target(xdelta3decode)
-target_compile_definitions(xdelta3decode PRIVATE
-  REGRESSION_TEST=0 SECONDARY_DJW=0 SECONDARY_FGK=0 SECONDARY_LZMA=0
-  XD3_MAIN=1 XD3_ENCODER=0 XD3_STDIO=1 EXTERNAL_COMPRESSION=0 VCDIFF_TOOLS=0)
-target_compile_options(xdelta3decode PRIVATE ${XD3_WERROR_FLAGS})
-if(MINGW)
-  target_link_options(xdelta3decode PRIVATE -municode)
+function(xd3_add_decoder target io_backend)
+  add_executable(${target} xdelta3.c)
+  xd3_configure_target(${target})
+  target_compile_definitions(${target} PRIVATE
+    REGRESSION_TEST=0 SECONDARY_DJW=0 SECONDARY_FGK=0 SECONDARY_LZMA=0
+    XD3_MAIN=1 XD3_ENCODER=0 ${io_backend}=1 EXTERNAL_COMPRESSION=0 VCDIFF_TOOLS=0)
+  target_compile_options(${target} PRIVATE ${XD3_WERROR_FLAGS})
+  if(MINGW)
+    target_link_options(${target} PRIVATE -municode)
+  endif()
+endfunction()
+
+if(WIN32)
+  xd3_add_decoder(xdelta3decode XD3_WIN32)
+else()
+  xd3_add_decoder(xdelta3decode XD3_STDIO)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -333,10 +340,12 @@ if(XD3_BUILD_TESTS)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/secondary_verbose_test.cmake)
 
   if(WIN32)
+    xd3_add_decoder(xdelta3decode_stdio XD3_STDIO)
     add_test(NAME xdelta3_windows_output_identity
       COMMAND ${CMAKE_COMMAND}
         -DXDELTA=$<TARGET_FILE:xdelta3>
         -DDECODER=$<TARGET_FILE:xdelta3decode>
+        -DSTDIO_DECODER=$<TARGET_FILE:xdelta3decode_stdio>
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/output-identity-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/windows_output_identity.cmake)
     add_test(NAME xdelta3_unicode_paths

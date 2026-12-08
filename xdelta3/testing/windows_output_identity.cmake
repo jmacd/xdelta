@@ -1,5 +1,5 @@
-if(NOT DEFINED XDELTA OR NOT DEFINED DECODER OR NOT DEFINED TEST_DIR)
-  message(FATAL_ERROR "XDELTA, DECODER and TEST_DIR are required")
+if(NOT DEFINED XDELTA OR NOT DEFINED DECODER OR NOT DEFINED STDIO_DECODER OR NOT DEFINED TEST_DIR)
+  message(FATAL_ERROR "XDELTA, DECODER, STDIO_DECODER and TEST_DIR are required")
 endif()
 
 file(MAKE_DIRECTORY "${TEST_DIR}")
@@ -26,7 +26,7 @@ else()
   file(CREATE_LINK "${source}" "${alias}")
 endif()
 
-foreach(cli IN ITEMS "${XDELTA}" "${DECODER}")
+foreach(cli IN ITEMS "${XDELTA}" "${DECODER}" "${STDIO_DECODER}")
   # A distinct destination must still be truncated, even with redirected input.
   file(WRITE "${decoded}" "a previous destination longer than the expected reconstructed target")
   execute_process(COMMAND "${cli}" -fd -s - "${delta}" "${decoded}"
