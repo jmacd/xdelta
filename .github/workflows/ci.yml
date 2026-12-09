@@ -344,6 +344,10 @@ jobs:
       - name: Block-device source test
         run: ./testing/blockdev_test.sh ./build/xdelta3
 
+      - name: OverlayFS output identity
+        if: runner.os == 'Linux'
+        run: python3 testing/overlayfs_output_test.py ./build/xdelta3 ./build/xdelta3decode
+
   xdelta1:
     name: ${{ matrix.os }} / xdelta1 (v1 line)
     runs-on: ${{ matrix.os }}

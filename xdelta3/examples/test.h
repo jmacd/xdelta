@@ -16,7 +16,6 @@
 
 #define NOT_MAIN 1
 
-#include "xdelta3.h"
 #include "xdelta3.c"
 
 static int read_whole_file(const char *name, uint8_t **buf_ptr,

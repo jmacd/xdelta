@@ -251,9 +251,14 @@
 #ifndef __XDELTA3_C_HEADER_PASS__
 #define __XDELTA3_C_HEADER_PASS__
 
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) &&                           \
+#if !defined(_WIN32) &&                                                        \
     (XD3_MAIN || PYTHON_MODULE || SWIG_MODULE || XD3_INCLUDE_MAIN || NOT_MAIN)
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE /* O_PATH */
+#endif
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 #endif
 
 #include "xdelta3.h"

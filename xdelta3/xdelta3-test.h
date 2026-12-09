@@ -2542,6 +2542,24 @@ static int test_named_output(xd3_stream *stream, int ignore) {
     memset(&inputs[i], 0, sizeof(inputs[i]));
   }
 
+#ifdef __linux__
+  /* Replace the destination name with an input alias after it is pinned. */
+  int original = open(TEST_RECON_FILE, O_CREAT | O_EXCL | O_RDWR, 0600);
+  CHECK(original >= 0 && write(original, "old!", 4) == 4);
+  int pin = open(TEST_RECON_FILE, O_PATH | O_CLOEXEC);
+  CHECK(pin >= 0 && rename(TEST_COPY_FILE, TEST_RECON_FILE) == 0);
+  ofile.filename = TEST_RECON_FILE;
+  CHECK(fstat(fileno(input), &inputs[0]) == 0);
+  CHECK(main_finish_named_output(&ofile, inputs, pin, 1) == 0);
+  CHECK(main_file_write(&ofile, (uint8_t *)"new", 3, "write to pin") == 0);
+  CHECK(main_file_close(&ofile) == 0);
+  CHECK(pread(original, got, sizeof(got), 0) == 3 &&
+        memcmp(got, "new", 3) == 0);
+  CHECK(pread(fileno(input), got, sizeof(got), 0) == sizeof(got) &&
+        memcmp(got, "keep", sizeof(got)) == 0);
+  CHECK(close(original) == 0 && unlink(TEST_RECON_FILE) == 0);
+#endif
+
   CHECK(fclose(input) == 0);
   option_force = 0;
   ofile.filename = TEST_RECON2_FILE;

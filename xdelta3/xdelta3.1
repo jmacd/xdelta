@@ -128,6 +128,10 @@ creating a file through a dangling symbolic link requires
 xdelta3 refuses to overwrite a regular file it is reading,
 even through a hard link or symbolic link and even with
 .BR \-f .
+On Linux, forced output to an existing file or through a dangling symbolic
+link uses
+.B /proc/self/fd
+to open the destination that was checked.
 .SH OPTIONS
 .SS Standard options
 .TP
