@@ -3647,12 +3647,23 @@ static int main_open_named_output(main_file *ofile,
   const char *name = ofile->filename;
   struct stat output;
   int ret;
-  int fd = open(name, O_WRONLY | O_CREAT, 0666);
+  int flags = O_WRONLY | O_CREAT | (option_force ? 0 : O_EXCL);
+  int fd = open(name, flags, 0666);
+  if (fd < 0 && (flags & O_EXCL) && errno == EEXIST) {
+    /* Existing FIFOs and devices are valid outputs. Open without creating or
+     * truncating, then check the actual descriptor before allowing writes. */
+    flags = O_WRONLY;
+    fd = open(name, flags);
+  }
   if (fd < 0 || fstat(fd, &output) != 0) {
     ret = get_errno();
     goto fail;
   }
-  if (S_ISREG(output.st_mode)) {
+  if (S_ISREG(output.st_mode) && !(flags & O_EXCL)) {
+    if (!option_force) {
+      ret = EEXIST;
+      goto fail;
+    }
     for (size_t i = 0; i < 2; i++) {
       if (S_ISREG(inputs[i].st_mode) && output.st_dev == inputs[i].st_dev &&
           output.st_ino == inputs[i].st_ino) {
@@ -3709,7 +3720,7 @@ static int main_open_output(main_file *ofile, const main_file_id inputs[2]) {
       XPR(NT "using standard output: %s\n", ofile->filename);
     }
   } else {
-    /* Stat the file to check for overwrite. */
+    /* Give the -f hint even for read-only files. The open enforces the rule. */
     if (option_force == 0 && main_file_exists(ofile)) {
       if (!option_quiet) {
         XPR(NT "to overwrite output file specify -f: %s\n", ofile->filename);

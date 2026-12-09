@@ -121,6 +121,10 @@ By default, xdelta3 refuses to replace an existing output file.
 Use
 .B \-f
 to allow replacement.
+On POSIX, existing FIFOs and devices can be used without
+.BR \-f ;
+creating a file through a dangling symbolic link requires
+.BR \-f .
 xdelta3 refuses to overwrite a regular file it is reading,
 even through a hard link or symbolic link and even with
 .BR \-f .
