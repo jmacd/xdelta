@@ -2513,10 +2513,12 @@ static int test_force_behavior(xd3_stream *stream, int ignore) {
 
 #ifndef _WIN32
 static int test_named_output(xd3_stream *stream, int ignore) {
-  struct stat inputs[2] = {0};
-  main_file ofile;
+  main_file_id inputs[2] = {0}, original_id = {0};
+  main_file ifile, ofile;
   char got[4];
   int saved_force = option_force;
+  int saved_stdout = option_stdout;
+  int saved_no_output = option_no_output;
   int ret;
   if ((ret = test_setup(stream))) {
     return ret;
@@ -2533,9 +2535,21 @@ static int test_named_output(xd3_stream *stream, int ignore) {
   CHECK(main_open_named_output(&ofile, inputs) == EEXIST);
   CHECK(!main_file_isopen(&ofile));
   option_force = 1;
+  option_stdout = 0;
+  option_no_output = 0;
+  main_file_init(&ifile);
+  ifile.filename = TEST_TARGET_FILE;
+  CHECK(main_file_open(&ifile, ifile.filename, XO_READ) == 0);
+  CHECK(main_input_identity(&ifile, &original_id) == 0);
+  CHECK(main_file_close(&ifile) == 0);
   for (size_t i = 0; i < SIZEOF_ARRAY(inputs); i++) {
-    CHECK(fstat(fileno(input), &inputs[i]) == 0);
+    inputs[i] = original_id;
     CHECK(main_open_named_output(&ofile, inputs) == EINVAL);
+#ifdef __linux__
+    /* Model a copy-up after capture: only the retained descriptor matches. */
+    inputs[i].initial.st_ino ^= 1;
+    CHECK(main_open_named_output(&ofile, inputs) == EINVAL);
+#endif
     CHECK(!main_file_isopen(&ofile));
     CHECK(pread(fileno(input), got, sizeof(got), 0) == sizeof(got));
     CHECK(memcmp(got, "keep", sizeof(got)) == 0);
@@ -2549,7 +2563,7 @@ static int test_named_output(xd3_stream *stream, int ignore) {
   int pin = open(TEST_RECON_FILE, O_PATH | O_CLOEXEC);
   CHECK(pin >= 0 && rename(TEST_COPY_FILE, TEST_RECON_FILE) == 0);
   ofile.filename = TEST_RECON_FILE;
-  CHECK(fstat(fileno(input), &inputs[0]) == 0);
+  inputs[0] = original_id;
   CHECK(main_finish_named_output(&ofile, inputs, pin, 1) == 0);
   CHECK(main_file_write(&ofile, (uint8_t *)"new", 3, "write to pin") == 0);
   CHECK(main_file_close(&ofile) == 0);
@@ -2558,6 +2572,8 @@ static int test_named_output(xd3_stream *stream, int ignore) {
   CHECK(pread(fileno(input), got, sizeof(got), 0) == sizeof(got) &&
         memcmp(got, "keep", sizeof(got)) == 0);
   CHECK(close(original) == 0 && unlink(TEST_RECON_FILE) == 0);
+  CHECK(close(original_id.fd) == 0);
+  memset(&inputs[0], 0, sizeof(inputs[0]));
 #endif
 
   CHECK(fclose(input) == 0);
@@ -2593,6 +2609,8 @@ static int test_named_output(xd3_stream *stream, int ignore) {
   CHECK(memcmp(got, "pipe", sizeof(got)) == 0);
   CHECK(close(reader) == 0);
   option_force = saved_force;
+  option_stdout = saved_stdout;
+  option_no_output = saved_no_output;
   test_cleanup();
   return 0;
 }

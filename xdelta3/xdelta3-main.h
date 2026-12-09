@@ -208,7 +208,12 @@ typedef enum {
 /* Windows inputs stay open until the named output has been opened. */
 typedef HANDLE main_file_id;
 #else
-typedef struct stat main_file_id;
+typedef struct {
+  struct stat initial;
+#ifdef __linux__
+  int fd; /* A duplicate above the standard descriptors; zero if unused. */
+#endif
+} main_file_id;
 #endif
 
 #if XD3_ENCODER
@@ -1103,7 +1108,22 @@ static int main_input_identity(main_file *file, main_file_id *identity) {
                 ? ERROR_INVALID_HANDLE
                 : 0;
 #else
-  int ret = fstat(XFNO(file), identity) == 0 ? 0 : get_errno();
+#ifdef __linux__
+  if (!option_force || option_stdout || option_no_output) {
+    return 0;
+  }
+#endif
+  int fd = XFNO(file);
+  int ret = fstat(fd, &identity->initial) == 0 ? 0 : get_errno();
+#ifdef __linux__
+  if (ret == 0 && S_ISREG(identity->initial.st_mode)) {
+    /* Keep the original even if decompression replaces file with a pipe. */
+    identity->fd = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+    if (identity->fd < 0) {
+      ret = get_errno();
+    }
+  }
+#endif
 #endif
   if (ret != 0) {
     XPR(NT "cannot identify input %s: %s\n", file->filename,
@@ -3670,6 +3690,37 @@ close_output:
   return ret;
 }
 #else
+static int main_same_inode(const struct stat *a, const struct stat *b) {
+  return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
+}
+
+static int main_check_output_identity(const char *name, const struct stat *out,
+                                      const main_file_id inputs[2]) {
+  for (size_t i = 0; i < 2; i++) {
+    if (!S_ISREG(inputs[i].initial.st_mode)) {
+      continue;
+    }
+    int same = main_same_inode(out, &inputs[i].initial);
+#ifdef __linux__
+    if (!same) {
+      struct stat current;
+      if (fstat(inputs[i].fd, &current) != 0) {
+        int ret = get_errno();
+        XPR(NT "cannot recheck input identity for output %s: %s\n", name,
+            xd3_mainerror(ret));
+        return ret;
+      }
+      same = main_same_inode(out, &current);
+    }
+#endif
+    if (same) {
+      XPR(NT "refusing to overwrite an input file: %s\n", name);
+      return EINVAL;
+    }
+  }
+  return 0;
+}
+
 #ifdef __linux__
 /* open() through procfs follows the pinned dentry, even after a rename. Never
  * fall back to looking up the output name if procfs is unavailable. */
@@ -3712,19 +3763,25 @@ static int main_finish_named_output(main_file *ofile,
       ret = EEXIST;
       goto fail;
     }
-    for (size_t i = 0; i < 2; i++) {
-      if (S_ISREG(inputs[i].st_mode) && output.st_dev == inputs[i].st_dev &&
-          output.st_ino == inputs[i].st_ino) {
-        XPR(NT "refusing to overwrite an input file: %s\n", name);
-        ret = EINVAL;
-        goto close_fd;
-      }
+    if ((ret = main_check_output_identity(name, &output, inputs)) != 0) {
+      goto close_fd;
     }
   }
 #ifdef __linux__
-  if (existing && option_force &&
-      (ret = main_reopen_pinned_output(name, &fd, O_WRONLY)) != 0) {
-    goto close_fd;
+  if (existing && option_force) {
+    if ((ret = main_reopen_pinned_output(name, &fd, O_WRONLY)) != 0) {
+      goto close_fd;
+    }
+    /* A copy-up can change the inode between the O_PATH and writable opens. */
+    if (S_ISREG(output.st_mode)) {
+      if (fstat(fd, &output) != 0) {
+        ret = get_errno();
+        goto fail;
+      }
+      if ((ret = main_check_output_identity(name, &output, inputs)) != 0) {
+        goto close_fd;
+      }
+    }
   }
 #endif
 #if XD3_STDIO
@@ -4486,6 +4543,15 @@ done:
 
   exit_code = EXIT_SUCCESS;
 cleanup:
+#ifdef __linux__
+  for (size_t i = 0; i < SIZEOF_ARRAY(inputs); i++) {
+    if (inputs[i].fd > 0 && close(inputs[i].fd) != 0) {
+      XPR(NT "cannot close input identity descriptor: %s\n",
+          xd3_mainerror(get_errno()));
+      exit_code = EXIT_FAILURE;
+    }
+  }
+#endif
   xd3_free_stream(&stream);
 
   if (exit_code == EXIT_SUCCESS && option_verbose) {
