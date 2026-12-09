@@ -3768,19 +3768,34 @@ static int main_finish_named_output(main_file *ofile,
     }
   }
 #ifdef __linux__
-  if (existing && option_force) {
-    if ((ret = main_reopen_pinned_output(name, &fd, O_WRONLY)) != 0) {
-      goto close_fd;
+  if (existing) {
+    /* O_CREAT on the named path lets the kernel enforce protected_fifos and
+     * protected_regular in the destination directory. Never truncate here. */
+    int writer = open(name, O_WRONLY | O_CREAT, 0666);
+    if (writer < 0) {
+      ret = get_errno();
+      goto fail;
     }
-    /* A copy-up can change the inode between the O_PATH and writable opens. */
-    if (S_ISREG(output.st_mode)) {
-      if (fstat(fd, &output) != 0) {
-        ret = get_errno();
-        goto fail;
-      }
-      if ((ret = main_check_output_identity(name, &output, inputs)) != 0) {
-        goto close_fd;
-      }
+    /* Opening for write may copy up the pinned inode on OverlayFS. */
+    struct stat pinned;
+    ret = 0;
+    if (fstat(fd, &pinned) != 0 || fstat(writer, &output) != 0) {
+      ret = get_errno();
+    } else if (!main_same_inode(&pinned, &output)) {
+      ret = ESTALE;
+    }
+    if (close(fd) != 0) {
+      int err = get_errno();
+      XPR(NT "cannot close output %s: %s\n", name, xd3_mainerror(err));
+      ret = err;
+    }
+    fd = writer;
+    if (ret != 0) {
+      goto fail;
+    }
+    if (S_ISREG(output.st_mode) &&
+        (ret = main_check_output_identity(name, &output, inputs)) != 0) {
+      goto close_fd;
     }
   }
 #endif
@@ -3843,30 +3858,28 @@ static int main_open_named_output(main_file *ofile,
     return main_finish_named_output(ofile, inputs, fd, 0);
   }
 #ifdef __linux__
-  if (option_force) {
-    /* Opening for writing can change a lower OverlayFS file's inode. */
-    fd = open(name, O_PATH | O_CLOEXEC);
-    if (fd < 0 && errno == ENOENT) {
-      /* Follow a dangling link without triggering copy-up if a concurrent
-       * create wins. Drop the read handle so it cannot act as a FIFO reader. */
-      fd = open(name, O_CREAT | O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
-                0666);
-      if (fd >= 0) {
-        int ret = main_reopen_pinned_output(name, &fd, O_PATH | O_CLOEXEC);
-        if (ret != 0) {
-          if (close(fd) != 0) {
-            XPR(NT "cannot close output %s: %s\n", name,
-                xd3_mainerror(get_errno()));
-          }
-          return ret;
+  /* Opening for writing can change a lower OverlayFS file's inode. */
+  fd = open(name, O_PATH | O_CLOEXEC);
+  if (fd < 0 && errno == ENOENT && option_force) {
+    /* Follow a dangling link without triggering copy-up if a concurrent
+     * create wins. Drop the read handle so it cannot act as a FIFO reader. */
+    fd = open(name, O_CREAT | O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
+              0666);
+    if (fd >= 0) {
+      int ret = main_reopen_pinned_output(name, &fd, O_PATH | O_CLOEXEC);
+      if (ret != 0) {
+        if (close(fd) != 0) {
+          XPR(NT "cannot close output %s: %s\n", name,
+              xd3_mainerror(get_errno()));
         }
+        return ret;
       }
     }
-    return main_finish_named_output(ofile, inputs, fd, 1);
   }
-#endif
+#else
   /* Without -f, an existing FIFO or device is still a valid output. */
   fd = open(name, O_WRONLY);
+#endif
   return main_finish_named_output(ofile, inputs, fd, 1);
 }
 #endif

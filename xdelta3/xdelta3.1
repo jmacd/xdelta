@@ -132,12 +132,14 @@ Existing FIFOs and devices can be used without
 xdelta3 refuses to overwrite a regular file it is reading,
 even through a hard link or symbolic link and even with
 .BR \-f .
-On Linux, forced output to an existing file or through a dangling symbolic
-link uses
+On Linux, xdelta3 applies the system's sticky-directory protections to
+existing outputs. If the output name resolves to a different file when
+opened for writing, xdelta3 stops before writing or truncating either file.
+Forced creation through a dangling symbolic link uses
 .B /proc/self/fd
-to open the destination that was checked.
-If a newly created link target does not grant write access, this open can
-fail and leave the new file empty.
+to pin the newly opened target.
+If a newly created link target does not grant write access, opening it
+for writing can fail and leave the new file empty.
 .SH OPTIONS
 .SS Standard options
 .TP

@@ -2564,11 +2564,10 @@ static int test_named_output(xd3_stream *stream, int ignore) {
   CHECK(pin >= 0 && rename(TEST_COPY_FILE, TEST_RECON_FILE) == 0);
   ofile.filename = TEST_RECON_FILE;
   inputs[0] = original_id;
-  CHECK(main_finish_named_output(&ofile, inputs, pin, 1) == 0);
-  CHECK(main_file_write(&ofile, (uint8_t *)"new", 3, "write to pin") == 0);
-  CHECK(main_file_close(&ofile) == 0);
-  CHECK(pread(original, got, sizeof(got), 0) == 3 &&
-        memcmp(got, "new", 3) == 0);
+  CHECK(main_finish_named_output(&ofile, inputs, pin, 1) == ESTALE);
+  CHECK(!main_file_isopen(&ofile));
+  CHECK(pread(original, got, sizeof(got), 0) == sizeof(got) &&
+        memcmp(got, "old!", sizeof(got)) == 0);
   CHECK(pread(fileno(input), got, sizeof(got), 0) == sizeof(got) &&
         memcmp(got, "keep", sizeof(got)) == 0);
   CHECK(close(original) == 0 && unlink(TEST_RECON_FILE) == 0);
