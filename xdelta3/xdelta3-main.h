@@ -3542,6 +3542,14 @@ static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
   return main_file_read(file, buf, size, nread, "input read failed");
 }
 
+#if XD3_STDIO
+static void main_close_output_stream(FILE *stream, const char *name) {
+  if (fclose(stream) != 0) {
+    XPR(NT "cannot close output %s: %s\n", name, strerror(errno));
+  }
+}
+#endif
+
 #ifdef _WIN32
 static int main_open_named_output(main_file *ofile,
                                   const main_file_id inputs[2]) {
@@ -3549,9 +3557,13 @@ static int main_open_named_output(main_file *ofile,
   wchar_t *wide = main_utf8_to_wide(name);
   HANDLE handle = INVALID_HANDLE_VALUE;
   DWORD open_error;
+  int truncate_output = 0;
   int ret;
 #if !XD3_WIN32
-  int fd;
+  int fd = -1;
+#endif
+#if XD3_STDIO
+  FILE *stream = NULL;
 #endif
   if (wide == NULL) {
     ret = get_errno();
@@ -3595,37 +3607,39 @@ static int main_open_named_output(main_file *ofile,
         if (same) {
           XPR(NT "refusing to overwrite an input file: %s\n", name);
           ret = ERROR_SHARING_VIOLATION;
-          goto close_handle;
+          goto close_output;
         }
       }
-      /* OPEN_ALWAYS leaves the file pointer at zero. */
-      if (!SetEndOfFile(handle)) {
-        ret = get_errno();
-        goto fail;
-      }
+      truncate_output = 1;
     }
   }
-#if XD3_WIN32
-  ofile->file = handle;
-#else
+#if !XD3_WIN32
   fd = _open_osfhandle((intptr_t)handle, _O_BINARY | _O_WRONLY);
   if (fd < 0) {
     XPR(NT "cannot attach output descriptor %s: %s\n", name, strerror(errno));
     ret = XD3_INTERNAL;
-    goto close_handle;
+    goto close_output;
   }
 #if XD3_STDIO
-  ofile->file = _fdopen(fd, "wb");
-  if (ofile->file == NULL) {
+  stream = _fdopen(fd, "wb");
+  if (stream == NULL) {
     XPR(NT "cannot attach output stream %s: %s\n", name, strerror(errno));
-    if (_close(fd) != 0) {
-      XPR(NT "cannot close output %s: %s\n", name, strerror(errno));
-    }
-    return XD3_INTERNAL;
+    ret = XD3_INTERNAL;
+    goto close_output;
   }
+#endif
+#endif
+  /* OPEN_ALWAYS leaves the file pointer at zero. */
+  if (truncate_output && !SetEndOfFile(handle)) {
+    ret = get_errno();
+    goto fail;
+  }
+#if XD3_WIN32
+  ofile->file = handle;
+#elif XD3_STDIO
+  ofile->file = stream;
 #else
   ofile->file = fd;
-#endif
 #endif
   ofile->mode = XO_WRITE;
   ofile->realname = name;
@@ -3635,7 +3649,21 @@ fail:
   if (!option_quiet) {
     XPR(NT "cannot open output %s: %s\n", name, xd3_mainerror(ret));
   }
-close_handle:
+close_output:
+#if XD3_STDIO
+  if (stream != NULL) {
+    main_close_output_stream(stream, name);
+    return ret;
+  }
+#endif
+#if !XD3_WIN32
+  if (fd >= 0) {
+    if (_close(fd) != 0) {
+      XPR(NT "cannot close output %s: %s\n", name, strerror(errno));
+    }
+    return ret;
+  }
+#endif
   if (handle != INVALID_HANDLE_VALUE && !CloseHandle(handle)) {
     XPR(NT "cannot close output %s: %s\n", name, xd3_mainerror(get_errno()));
   }
@@ -3672,6 +3700,9 @@ static int main_finish_named_output(main_file *ofile,
   const char *name = ofile->filename;
   struct stat output;
   int ret;
+#if XD3_STDIO
+  FILE *stream = NULL;
+#endif
   if (fd < 0 || fstat(fd, &output) != 0) {
     ret = get_errno();
     goto fail;
@@ -3696,19 +3727,27 @@ static int main_finish_named_output(main_file *ofile,
     goto close_fd;
   }
 #endif
+#if XD3_STDIO
+  stream = fdopen(fd, "wb");
+  if (stream == NULL) {
+    ret = get_errno();
+    goto fail;
+  }
+#endif
   if (existing && S_ISREG(output.st_mode)) {
     /* /dev/fd can share an existing offset; ftruncate does not rewind it. */
-    if (lseek(fd, 0, SEEK_SET) < 0 || ftruncate(fd, 0) != 0) {
+#if XD3_STDIO
+    int seek_failed = fseek(stream, 0, SEEK_SET) != 0;
+#else
+    int seek_failed = lseek(fd, 0, SEEK_SET) < 0;
+#endif
+    if (seek_failed || ftruncate(fd, 0) != 0) {
       ret = get_errno();
       goto fail;
     }
   }
 #if XD3_STDIO
-  ofile->file = fdopen(fd, "wb");
-  if (ofile->file == NULL) {
-    ret = get_errno();
-    goto fail;
-  }
+  ofile->file = stream;
 #else
   ofile->file = fd;
 #endif
@@ -3721,6 +3760,12 @@ fail:
     XPR(NT "cannot open output %s: %s\n", name, xd3_mainerror(ret));
   }
 close_fd:
+#if XD3_STDIO
+  if (stream != NULL) {
+    main_close_output_stream(stream, name);
+    return ret;
+  }
+#endif
   if (fd >= 0 && close(fd) != 0) {
     XPR(NT "cannot close output %s: %s\n", name, xd3_mainerror(get_errno()));
   }

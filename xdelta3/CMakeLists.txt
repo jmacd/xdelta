@@ -333,6 +333,14 @@ if(XD3_BUILD_TESTS)
   add_test(NAME xdelta3_cpp_regression_test COMMAND xdelta3regtest)
   set_tests_properties(xdelta3_cpp_regression_test PROPERTIES TIMEOUT 1200)
 
+  add_executable(xdelta3_stdio_attach_test testing/stdio_attach_test.c)
+  xd3_configure_target(xdelta3_stdio_attach_test)
+  target_compile_definitions(xdelta3_stdio_attach_test PRIVATE
+    NOT_MAIN=1 XD3_STDIO=1 XD3_ENCODER=0 SECONDARY_LZMA=0 EXTERNAL_COMPRESSION=0)
+  target_compile_options(xdelta3_stdio_attach_test PRIVATE ${XD3_WERROR_FLAGS})
+  add_test(NAME xdelta3_stdio_attach_test
+    COMMAND xdelta3_stdio_attach_test stdio-attach-output.tmp)
+
   add_test(NAME xdelta3_secondary_verbose_test
     COMMAND ${CMAKE_COMMAND}
       -DXDELTA=$<TARGET_FILE:xdelta3>
