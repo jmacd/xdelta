@@ -121,9 +121,13 @@ By default, xdelta3 refuses to replace an existing output file.
 Use
 .B \-f
 to allow replacement.
-On POSIX, existing FIFOs and devices can be used without
-.BR \-f ;
-creating a file through a dangling symbolic link requires
+On POSIX, if the output is a symbolic link to a file that does not exist,
+xdelta3 stops unless you use
+.BR \-f .
+With
+.BR \-f ,
+xdelta3 creates the missing file and leaves the link in place.
+Existing FIFOs and devices can be used without
 .BR \-f .
 xdelta3 refuses to overwrite a regular file it is reading,
 even through a hard link or symbolic link and even with
@@ -132,6 +136,8 @@ On Linux, forced output to an existing file or through a dangling symbolic
 link uses
 .B /proc/self/fd
 to open the destination that was checked.
+If a newly created link target does not grant write access, this open can
+fail and leave the new file empty.
 .SH OPTIONS
 .SS Standard options
 .TP

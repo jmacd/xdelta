@@ -2566,6 +2566,22 @@ static int test_named_output(xd3_stream *stream, int ignore) {
   CHECK(symlink(strrchr(TEST_RECON_FILE, '/') + 1, ofile.filename) == 0);
   CHECK(main_open_named_output(&ofile, inputs) != 0);
   CHECK(!main_file_isopen(&ofile));
+  struct stat sb;
+  CHECK(lstat(TEST_RECON_FILE, &sb) < 0 && errno == ENOENT);
+  CHECK(lstat(ofile.filename, &sb) == 0 && S_ISLNK(sb.st_mode));
+
+  option_force = 1;
+  CHECK(main_open_named_output(&ofile, inputs) == 0);
+  CHECK(main_file_write(&ofile, (uint8_t *)"keep", sizeof(got),
+                        "write through symlink") == 0);
+  CHECK(main_file_close(&ofile) == 0);
+  CHECK(lstat(ofile.filename, &sb) == 0 && S_ISLNK(sb.st_mode));
+
+  option_force = 0;
+  CHECK(main_open_named_output(&ofile, inputs) == EEXIST);
+  CHECK(!main_file_isopen(&ofile));
+  CHECK(test_compare_files(TEST_TARGET_FILE, TEST_RECON_FILE) == 0);
+  CHECK(unlink(TEST_RECON_FILE) == 0);
   CHECK(mkfifo(TEST_RECON_FILE, 0600) == 0);
   int reader = open(TEST_RECON_FILE, O_RDONLY | O_NONBLOCK);
   CHECK(reader >= 0);
