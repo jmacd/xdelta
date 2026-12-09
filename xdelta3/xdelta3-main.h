@@ -1021,6 +1021,10 @@ static int main_atou(const char *arg, usize_t *uo, usize_t low, usize_t high,
 #endif
 
 #ifdef _WIN32
+/* Preserve _wfopen's read/write sharing for stdio and the decode-only CLI. */
+static const DWORD main_windows_share_mode =
+    FILE_SHARE_READ | ((XD3_STDIO || !XD3_ENCODER) ? FILE_SHARE_WRITE : 0);
+
 static int main_windows_is_disk(HANDLE handle, int *disk) {
   SetLastError(NO_ERROR);
   switch (GetFileType(handle)) {
@@ -1209,7 +1213,7 @@ static int main_file_open_windows(main_file *xfile, const char *name,
 #elif XD3_WIN32
   xfile->file = CreateFileW(
       wide_name, (mode == XO_READ) ? GENERIC_READ : GENERIC_WRITE,
-      FILE_SHARE_READ, NULL,
+      main_windows_share_mode, NULL,
       (mode == XO_READ) ? OPEN_EXISTING
                         : (option_force ? CREATE_ALWAYS : CREATE_NEW),
       FILE_ATTRIBUTE_NORMAL, NULL);
@@ -3544,20 +3548,16 @@ static int main_open_named_output(main_file *ofile,
   const char *name = ofile->filename;
   wchar_t *wide = main_utf8_to_wide(name);
   HANDLE handle = INVALID_HANDLE_VALUE;
-  DWORD share = FILE_SHARE_READ;
   DWORD open_error;
   int ret;
 #if !XD3_WIN32
   int fd;
 #endif
-#if XD3_STDIO
-  share |= FILE_SHARE_WRITE; /* Match _wfopen's sharing mode. */
-#endif
   if (wide == NULL) {
     ret = get_errno();
     goto fail;
   }
-  handle = CreateFileW(wide, GENERIC_WRITE, share, NULL,
+  handle = CreateFileW(wide, GENERIC_WRITE, main_windows_share_mode, NULL,
                        option_force ? OPEN_ALWAYS : CREATE_NEW,
                        FILE_ATTRIBUTE_NORMAL, NULL);
   open_error = GetLastError();

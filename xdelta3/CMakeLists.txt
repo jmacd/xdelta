@@ -348,11 +348,18 @@ if(XD3_BUILD_TESTS)
 
   if(WIN32)
     xd3_add_decoder(xdelta3decode_stdio XD3_STDIO)
+    add_executable(xdelta3_shared_writer testing/windows_shared_writer.c)
+    xd3_configure_target(xdelta3_shared_writer)
+    target_compile_options(xdelta3_shared_writer PRIVATE ${XD3_WERROR_FLAGS})
+    if(MINGW)
+      target_link_options(xdelta3_shared_writer PRIVATE -municode)
+    endif()
     add_test(NAME xdelta3_windows_output_identity
       COMMAND ${CMAKE_COMMAND}
         -DXDELTA=$<TARGET_FILE:xdelta3>
         -DDECODER=$<TARGET_FILE:xdelta3decode>
         -DSTDIO_DECODER=$<TARGET_FILE:xdelta3decode_stdio>
+        -DSHARED_WRITER=$<TARGET_FILE:xdelta3_shared_writer>
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/output-identity-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/windows_output_identity.cmake)
     add_test(NAME xdelta3_unicode_paths

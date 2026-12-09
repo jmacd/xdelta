@@ -1,5 +1,6 @@
-if(NOT DEFINED XDELTA OR NOT DEFINED DECODER OR NOT DEFINED STDIO_DECODER OR NOT DEFINED TEST_DIR)
-  message(FATAL_ERROR "XDELTA, DECODER, STDIO_DECODER and TEST_DIR are required")
+if(NOT DEFINED XDELTA OR NOT DEFINED DECODER OR NOT DEFINED STDIO_DECODER OR
+   NOT DEFINED SHARED_WRITER OR NOT DEFINED TEST_DIR)
+  message(FATAL_ERROR "XDELTA, DECODER, STDIO_DECODER, SHARED_WRITER and TEST_DIR are required")
 endif()
 
 file(MAKE_DIRECTORY "${TEST_DIR}")
@@ -50,3 +51,24 @@ foreach(cli IN ITEMS "${XDELTA}" "${DECODER}" "${STDIO_DECODER}")
     message(FATAL_ERROR "${cli}: failed to preserve named delta: ${result}: ${error}")
   endif()
 endforeach()
+
+function(check_shared_decode cli held output expected_status expected_hash)
+  execute_process(COMMAND "${SHARED_WRITER}" "${held}" "${cli}" "${output}"
+    WORKING_DIRECTORY "${TEST_DIR}" RESULT_VARIABLE result ERROR_VARIABLE error)
+  file(SHA256 "${TEST_DIR}/${output}" actual)
+  if(NOT result STREQUAL expected_status OR NOT actual STREQUAL expected_hash OR
+     (ARGC GREATER 5 AND NOT error MATCHES "${ARGV5}"))
+    message(FATAL_ERROR "${cli}: writer on ${held}, output ${output}: ${result}: ${error}")
+  endif()
+endfunction()
+
+foreach(held IN ITEMS source decoded)
+  file(WRITE "${decoded}" "old destination longer than the reconstruction")
+  file(SHA256 "${decoded}" old_hash)
+  check_shared_decode("${XDELTA}" "${held}" decoded 1 "${old_hash}")
+  check_shared_decode("${DECODER}" "${held}" decoded 0 "${target_hash}")
+endforeach()
+
+get_filename_component(alias_name "${alias}" NAME)
+check_shared_decode("${DECODER}" source "${alias_name}" 1 "${source_hash}"
+  "refusing to overwrite an input file")
