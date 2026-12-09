@@ -3697,7 +3697,8 @@ static int main_finish_named_output(main_file *ofile,
   }
 #endif
   if (existing && S_ISREG(output.st_mode)) {
-    if (ftruncate(fd, 0) != 0) {
+    /* /dev/fd can share an existing offset; ftruncate does not rewind it. */
+    if (lseek(fd, 0, SEEK_SET) < 0 || ftruncate(fd, 0) != 0) {
       ret = get_errno();
       goto fail;
     }

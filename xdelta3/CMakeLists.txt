@@ -339,6 +339,13 @@ if(XD3_BUILD_TESTS)
       -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/secondary-verbose-test
       -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/secondary_verbose_test.cmake)
 
+  if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|FreeBSD)$")
+    add_test(NAME xdelta3_fd_output_offset
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/testing/fd_output_offset.sh
+        $<TARGET_FILE:xdelta3> $<TARGET_FILE:xdelta3decode>
+        ${CMAKE_CURRENT_BINARY_DIR}/fd-output-offset)
+  endif()
+
   if(WIN32)
     xd3_add_decoder(xdelta3decode_stdio XD3_STDIO)
     add_test(NAME xdelta3_windows_output_identity
