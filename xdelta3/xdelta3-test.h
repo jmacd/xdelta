@@ -2564,7 +2564,8 @@ static int test_named_output(xd3_stream *stream, int ignore) {
   CHECK(pin >= 0 && rename(TEST_COPY_FILE, TEST_RECON_FILE) == 0);
   ofile.filename = TEST_RECON_FILE;
   inputs[0] = original_id;
-  CHECK(main_finish_named_output(&ofile, inputs, pin, 1) == ESTALE);
+  CHECK(main_finish_named_output(&ofile, inputs, pin, MAIN_OUTPUT_EXISTING) ==
+        ESTALE);
   CHECK(!main_file_isopen(&ofile));
   CHECK(pread(original, got, sizeof(got), 0) == sizeof(got) &&
         memcmp(got, "old!", sizeof(got)) == 0);
@@ -2600,6 +2601,16 @@ static int test_named_output(xd3_stream *stream, int ignore) {
   CHECK(mkfifo(TEST_RECON_FILE, 0600) == 0);
   int reader = open(TEST_RECON_FILE, O_RDONLY | O_NONBLOCK);
   CHECK(reader >= 0);
+#ifdef __linux__
+  /* A FIFO created while a dangling target was being opened is not our file. */
+  int raced = dup(reader);
+  CHECK(raced >= 0);
+  option_force = 1;
+  CHECK(main_finish_named_output(&ofile, inputs, raced,
+                                 MAIN_OUTPUT_MISSING_TARGET) == EAGAIN);
+  CHECK(!main_file_isopen(&ofile));
+  option_force = 0;
+#endif
   CHECK(main_open_named_output(&ofile, inputs) == 0);
   CHECK(main_file_write(&ofile, (uint8_t *)"pipe", sizeof(got),
                         "write to FIFO") == 0);

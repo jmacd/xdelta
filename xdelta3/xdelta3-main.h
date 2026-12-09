@@ -3721,33 +3721,15 @@ static int main_check_output_identity(const char *name, const struct stat *out,
   return 0;
 }
 
-#ifdef __linux__
-/* open() through procfs follows the pinned dentry, even after a rename. Never
- * fall back to looking up the output name if procfs is unavailable. */
-static int main_reopen_pinned_output(const char *name, int *fd, int flags) {
-  char path[64];
-  snprintf_func(path, sizeof(path), "/proc/self/fd/%d", *fd);
-  int next = open(path, flags);
-  if (next < 0) {
-    int ret = get_errno();
-    if (!option_quiet) {
-      XPR(NT "cannot reopen output %s via %s: %s\n", name, path,
-          xd3_mainerror(ret));
-    }
-    return ret;
-  }
-  int ret = close(*fd) == 0 ? 0 : get_errno();
-  *fd = next;
-  if (ret != 0) {
-    XPR(NT "cannot close output %s: %s\n", name, xd3_mainerror(ret));
-  }
-  return ret;
-}
-#endif
+typedef enum {
+  MAIN_OUTPUT_NEW,
+  MAIN_OUTPUT_EXISTING,
+  MAIN_OUTPUT_MISSING_TARGET
+} main_output_kind;
 
 static int main_finish_named_output(main_file *ofile,
                                     const main_file_id inputs[2], int fd,
-                                    int existing) {
+                                    main_output_kind kind) {
   const char *name = ofile->filename;
   struct stat output;
   int ret;
@@ -3758,7 +3740,13 @@ static int main_finish_named_output(main_file *ofile,
     ret = get_errno();
     goto fail;
   }
-  if (existing && S_ISREG(output.st_mode)) {
+  if (kind == MAIN_OUTPUT_MISSING_TARGET && !S_ISREG(output.st_mode)) {
+    /* A nonregular target appeared during creation. In particular, our read
+     * descriptor must never satisfy the writer's open of a FIFO. */
+    ret = EAGAIN;
+    goto fail;
+  }
+  if (kind != MAIN_OUTPUT_NEW && S_ISREG(output.st_mode)) {
     if (!option_force) {
       ret = EEXIST;
       goto fail;
@@ -3768,7 +3756,7 @@ static int main_finish_named_output(main_file *ofile,
     }
   }
 #ifdef __linux__
-  if (existing) {
+  if (kind != MAIN_OUTPUT_NEW) {
     /* O_CREAT on the named path lets the kernel enforce protected_fifos and
      * protected_regular in the destination directory. Never truncate here. */
     int writer = open(name, O_WRONLY | O_CREAT, 0666);
@@ -3806,7 +3794,7 @@ static int main_finish_named_output(main_file *ofile,
     goto fail;
   }
 #endif
-  if (existing && S_ISREG(output.st_mode)) {
+  if (kind != MAIN_OUTPUT_NEW && S_ISREG(output.st_mode)) {
     /* /dev/fd can share an existing offset; ftruncate does not rewind it. */
 #if XD3_STDIO
     int seek_failed = fseek(stream, 0, SEEK_SET) != 0;
@@ -3850,37 +3838,30 @@ static int main_open_named_output(main_file *ofile,
 #ifndef __linux__
   if (option_force) {
     return main_finish_named_output(ofile, inputs,
-                                    open(name, O_WRONLY | O_CREAT, 0666), 1);
+                                    open(name, O_WRONLY | O_CREAT, 0666),
+                                    MAIN_OUTPUT_EXISTING);
   }
 #endif
   int fd = open(name, O_WRONLY | O_CREAT | O_EXCL, 0666);
   if (fd >= 0 || errno != EEXIST) {
-    return main_finish_named_output(ofile, inputs, fd, 0);
+    return main_finish_named_output(ofile, inputs, fd, MAIN_OUTPUT_NEW);
   }
 #ifdef __linux__
   /* Opening for writing can change a lower OverlayFS file's inode. */
   fd = open(name, O_PATH | O_CLOEXEC);
   if (fd < 0 && errno == ENOENT && option_force) {
-    /* Follow a dangling link without triggering copy-up if a concurrent
-     * create wins. Drop the read handle so it cannot act as a FIFO reader. */
+    /* Create without triggering copy-up if a concurrent create wins. The
+     * read descriptor pins the target for comparison with the writer. */
     fd = open(name, O_CREAT | O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC,
               0666);
-    if (fd >= 0) {
-      int ret = main_reopen_pinned_output(name, &fd, O_PATH | O_CLOEXEC);
-      if (ret != 0) {
-        if (close(fd) != 0) {
-          XPR(NT "cannot close output %s: %s\n", name,
-              xd3_mainerror(get_errno()));
-        }
-        return ret;
-      }
-    }
+    return main_finish_named_output(ofile, inputs, fd,
+                                    MAIN_OUTPUT_MISSING_TARGET);
   }
 #else
   /* Without -f, an existing FIFO or device is still a valid output. */
   fd = open(name, O_WRONLY);
 #endif
-  return main_finish_named_output(ofile, inputs, fd, 1);
+  return main_finish_named_output(ofile, inputs, fd, MAIN_OUTPUT_EXISTING);
 }
 #endif
 

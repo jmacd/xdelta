@@ -352,6 +352,16 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 testing/sticky_output_test.py ./build/xdelta3 ./build/xdelta3decode
 
+      - name: Forced output without procfs
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        run: |
+          sudo -n unshare --mount --propagation private sh -ec '
+            mount -n -t tmpfs -o ro,size=4k tmpfs /proc
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups \
+              sh testing/no_proc_output_test.sh ./build/xdelta3 ./build/xdelta3decode
+          ' sh "$(id -u)" "$(id -g)"
+
   xdelta1:
     name: ${{ matrix.os }} / xdelta1 (v1 line)
     runs-on: ${{ matrix.os }}

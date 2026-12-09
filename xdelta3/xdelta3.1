@@ -135,9 +135,8 @@ even through a hard link or symbolic link and even with
 On Linux, xdelta3 applies the system's sticky-directory protections to
 existing outputs. If the output name resolves to a different file when
 opened for writing, xdelta3 stops before writing or truncating either file.
-Forced creation through a dangling symbolic link uses
-.B /proc/self/fd
-to pin the newly opened target.
+Forced output works without a mounted procfs, including through a
+dangling symbolic link.
 If a newly created link target does not grant write access, opening it
 for writing can fail and leave the new file empty.
 .SH OPTIONS
