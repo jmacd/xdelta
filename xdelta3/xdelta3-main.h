@@ -434,6 +434,7 @@ static int main_get_appheader(xd3_stream *stream, main_file *ifile,
 static int main_getblk_func(xd3_stream *stream, xd3_source *source,
                             xoff_t blkno);
 static void main_file_set_stdin(main_file *xfile);
+static int main_record_input(main_file *file, struct stat *identity);
 static int main_file_seek(main_file *xfile, xoff_t pos);
 static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
                                    size_t *nread);
@@ -1254,6 +1255,20 @@ int main_file_stat(main_file *xfile, xoff_t *size) {
   }
 #endif
   return ret;
+}
+
+/* Identify the original file before decompression replaces it with a pipe. */
+static int main_record_input(main_file *file, struct stat *identity) {
+#ifndef _WIN32
+  if (option_force && !option_stdout && !option_no_output &&
+      fstat(XFNO(file), identity) != 0) {
+    int ret = get_errno();
+    XPR(NT "cannot identify input %s: %s\n", file->filename,
+        xd3_mainerror(ret));
+    return ret;
+  }
+#endif
+  return 0;
 }
 
 int main_file_exists(main_file *xfile) {
@@ -3439,10 +3454,36 @@ static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
   return main_file_read(file, buf, size, nread, "input read failed");
 }
 
+#ifndef _WIN32
+static int main_check_input_overwrite(const char *name,
+                                      const struct stat inputs[2]) {
+  struct stat out;
+  if (!S_ISREG(inputs[0].st_mode) && !S_ISREG(inputs[1].st_mode)) {
+    return 0;
+  }
+  if (stat(name, &out) != 0) {
+    int ret = get_errno();
+    if (ret == ENOENT) {
+      return 0;
+    }
+    XPR(NT "cannot identify output %s: %s\n", name, xd3_mainerror(ret));
+    return ret;
+  }
+  for (size_t i = 0; i < 2; i++) {
+    if (S_ISREG(inputs[i].st_mode) && inputs[i].st_dev == out.st_dev &&
+        inputs[i].st_ino == out.st_ino) {
+      XPR(NT "refusing to overwrite an input file: %s\n", name);
+      return EINVAL;
+    }
+  }
+  return 0;
+}
+#endif
+
 /* Open the main output file, sets a default file name, initiate
  * recompression.  This function is expected to fprint any error
  * messages. */
-static int main_open_output(xd3_stream *stream, main_file *ofile) {
+static int main_open_output(main_file *ofile, const struct stat inputs[2]) {
   int ret;
 
   if (option_no_output) {
@@ -3464,6 +3505,12 @@ static int main_open_output(xd3_stream *stream, main_file *ofile) {
       return EEXIST;
     }
 
+#ifndef _WIN32
+    if (option_force &&
+        (ret = main_check_input_overwrite(ofile->filename, inputs))) {
+      return ret;
+    }
+#endif
     if ((ret = main_file_open(ofile, ofile->filename, XO_WRITE))) {
       return ret;
     }
@@ -3534,6 +3581,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
   int stream_flags = 0;
   xd3_config config;
   xd3_source source;
+  struct stat inputs[2] = {0};
   xoff_t last_total_in = 0;
   xoff_t last_total_out = 0;
   long start_time;
@@ -3700,6 +3748,9 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
   }
 #endif
 
+  if ((ret = main_record_input(ifile, &inputs[0]))) {
+    goto cleanup;
+  }
   main_bsize = winsize = main_get_winsize(ifile);
 
   if ((main_bdata = (uint8_t *)main_bufalloc(winsize)) == NULL) {
@@ -3728,7 +3779,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
     /* When not decoding, set source now.  The decoder delays this
      * step until XD3_GOTHEADER. */
     if (sfile && sfile->filename != NULL) {
-      if ((ret = main_set_source(&stream, cmd, sfile, &source))) {
+      if ((ret = main_set_source(&stream, cmd, sfile, &source, &inputs[1]))) {
         goto cleanup;
       }
 
@@ -3741,7 +3792,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
     if (sfile->filename == NULL) {
       allow_fake_source = 1;
       sfile->filename = "<placeholder>";
-      if ((ret = main_set_source(&stream, cmd, sfile, &source)) != 0) {
+      if ((ret = main_set_source(&stream, cmd, sfile, &source, &inputs[1]))) {
         goto cleanup;
       }
     }
@@ -3809,7 +3860,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
 
         /* Now open the source file. */
         if ((sfile->filename != NULL) &&
-            (ret = main_set_source(&stream, cmd, sfile, &source))) {
+            (ret = main_set_source(&stream, cmd, sfile, &source, &inputs[1]))) {
           goto cleanup;
         }
 
@@ -3899,7 +3950,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
        * windows, but I can't think of any reason not to delay
        * open.) */
       if (ofile != NULL && !main_file_isopen(ofile) &&
-          (ret = main_open_output(&stream, ofile)) != 0) {
+          (ret = main_open_output(ofile, inputs)) != 0) {
         goto cleanup;
       }
 

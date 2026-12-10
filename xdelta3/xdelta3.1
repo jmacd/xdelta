@@ -121,6 +121,8 @@ By default, xdelta3 refuses to replace an existing output file.
 Use
 .B \-f
 to allow replacement.
+On POSIX systems, xdelta3 checks whether the named output refers to a regular
+input file before opening it, and refuses to overwrite that input.
 .SH OPTIONS
 .SS Standard options
 .TP

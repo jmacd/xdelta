@@ -357,6 +357,10 @@ if(XD3_BUILD_TESTS)
         $<TARGET_FILE:xdelta3>)
     set_tests_properties(xdelta3_recompress_level_test
       PROPERTIES TIMEOUT 120)
+
+    add_test(NAME xdelta3_force_input_test
+      COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/testing/force_input_test.sh
+        $<TARGET_FILE:xdelta3> $<TARGET_FILE:xdelta3decode>)
   endif()
 
   # Consumer smoke test: links the core library via its public API and runs a
