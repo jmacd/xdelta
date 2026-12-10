@@ -291,7 +291,7 @@ static int main_init_source_cache(xd3_stream *stream, xd3_cmd cmd,
 /* The encoder opens the source immediately; the decoder waits for the
  * application header. */
 static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
-                           xd3_source *source) {
+                           xd3_source *source, struct stat *identity) {
   xoff_t source_size = 0;
   int ret;
 
@@ -308,6 +308,9 @@ static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
     if (strcmp(sfile->filename, "-") == 0) {
       main_file_set_stdin(sfile);
     } else if ((ret = main_file_open(sfile, sfile->filename, XO_READ))) {
+      return ret;
+    }
+    if ((ret = main_record_input(sfile, identity))) {
       return ret;
     }
     sfile->size_known = (main_file_stat(sfile, &source_size) == 0);
