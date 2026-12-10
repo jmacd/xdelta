@@ -291,7 +291,7 @@ static int main_init_source_cache(xd3_stream *stream, xd3_cmd cmd,
 /* The encoder opens the source immediately; the decoder waits for the
  * application header. */
 static int main_set_source(xd3_stream *stream, xd3_cmd cmd, main_file *sfile,
-                           xd3_source *source, struct stat *identity) {
+                           xd3_source *source, main_file_id *identity) {
   xoff_t source_size = 0;
   int ret;
 
