@@ -367,7 +367,10 @@ jobs:
 
       - name: Install GLib (macOS)
         if: runner.os == 'macOS'
-        run: brew install glib pkg-config
+        run: |
+          if ! command -v pkg-config >/dev/null || ! pkg-config --exists glib-2.0 gmodule-2.0; then
+            brew install glib pkg-config
+          fi
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXD1_WERROR=ON
