@@ -31,7 +31,9 @@ its [build and install instructions](xdelta1/README).
 # Releases
 
 Xdelta 3 releases include prebuilt binaries for Linux, macOS, and Windows
-(x86, x86-64, and ARM64). Xdelta 1 releases include Windows x86 and x86-64
+(x86, x86-64, and ARM64). The Windows command-line tools built from this
+tree require Windows 8 or Windows Server 2012 or later on a supported
+architecture. Xdelta 1 releases include Windows x86 and x86-64
 binaries. Source tarballs are also attached to each
 [GitHub Release](https://github.com/jmacd/xdelta/releases). Xdelta 3 binaries
 statically link liblzma (xz) and BLAKE3; Xdelta 1 Windows packages bundle their

@@ -38,8 +38,13 @@ liblzma (XZ Utils) is used for secondary compression when available:
 
 This produces the `xdelta3` command-line tool (in `build/`) plus the
 `xdelta3decode`, `xdelta3regtest`, and `xdelta3checksum` helpers.
-The native Windows command-line tools target Windows 8 / Windows Server 2012
-or later. They accept Unicode paths and store filenames internally as UTF-8.
+The native Windows tools (`xdelta3.exe` and `xdelta3decode.exe`) target
+Windows 8 or Windows Server 2012 or later. This applies to both MSVC and
+MinGW-w64: the Windows headers must provide `FileIdInfo` and `FILE_ID_INFO`.
+If you set `_WIN32_WINNT` or `WINVER` explicitly, use `0x0602` or later for
+these tools. The minimum target for `libxdelta3` and custom Windows stdio
+builds is unchanged. Windows builds accept Unicode paths and store filenames
+internally as UTF-8.
 
 liblzma is autodetected.  Force it on or off with `-DXD3_LZMA_MODE=on`
 or `-DXD3_LZMA_MODE=off`.  On Homebrew systems, point CMake at the
