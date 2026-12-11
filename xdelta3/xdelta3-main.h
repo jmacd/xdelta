@@ -3471,47 +3471,15 @@ static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
   return main_file_read(file, buf, size, nread, "input read failed");
 }
 
-#ifdef _WIN32
-/* FileIdInfo (18) includes the full ReFS identifier. Resolve it at runtime
- * because the minimum Windows target predates GetFileInformationByHandleEx. */
-enum { MAIN_FILE_ID_INFO = 18 };
-typedef BOOL(WINAPI *main_file_info_ex)(HANDLE, int, LPVOID, DWORD);
-
+#if XD3_WIN32
 static int main_windows_same_file(HANDLE a, HANDLE b, int *same) {
-  HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
-  if (kernel == NULL) {
+  FILE_ID_INFO x, y;
+  if (!GetFileInformationByHandleEx(a, FileIdInfo, &x, sizeof(x)) ||
+      !GetFileInformationByHandleEx(b, FileIdInfo, &y, sizeof(y))) {
     return get_errno();
   }
-  FARPROC proc = GetProcAddress(kernel, "GetFileInformationByHandleEx");
-  if (proc != NULL) {
-    struct {
-      ULONGLONG volume;
-      BYTE id[16];
-    } x, y;
-    main_file_info_ex get_info;
-    memcpy(&get_info, &proc, sizeof(get_info));
-    if (get_info(a, MAIN_FILE_ID_INFO, &x, sizeof(x)) &&
-        get_info(b, MAIN_FILE_ID_INFO, &y, sizeof(y))) {
-      *same = x.volume == y.volume && memcmp(x.id, y.id, sizeof(x.id)) == 0;
-      return 0;
-    }
-    int ret = get_errno();
-    if (ret != ERROR_INVALID_PARAMETER && ret != ERROR_INVALID_FUNCTION &&
-        ret != ERROR_NOT_SUPPORTED && ret != ERROR_CALL_NOT_IMPLEMENTED) {
-      return ret;
-    }
-  } else if (GetLastError() != ERROR_PROC_NOT_FOUND) {
-    return get_errno();
-  }
-
-  BY_HANDLE_FILE_INFORMATION x, y;
-  if (!GetFileInformationByHandle(a, &x) ||
-      !GetFileInformationByHandle(b, &y)) {
-    return get_errno();
-  }
-  *same = x.dwVolumeSerialNumber == y.dwVolumeSerialNumber &&
-          x.nFileIndexHigh == y.nFileIndexHigh &&
-          x.nFileIndexLow == y.nFileIndexLow;
+  *same = x.VolumeSerialNumber == y.VolumeSerialNumber &&
+          memcmp(&x.FileId, &y.FileId, sizeof(x.FileId)) == 0;
   return 0;
 }
 
@@ -3567,7 +3535,7 @@ fail:
   XPR(NT "cannot identify output %s: %s\n", name, xd3_mainerror(ret));
   return ret;
 }
-#else
+#elif !defined(_WIN32)
 static int main_check_input_overwrite(const char *name,
                                       const main_file_id inputs[2]) {
   struct stat out;
@@ -3618,10 +3586,12 @@ static int main_open_output(main_file *ofile, const main_file_id inputs[2]) {
       return EEXIST;
     }
 
+#if XD3_WIN32 || !defined(_WIN32)
     if (option_force &&
         (ret = main_check_input_overwrite(ofile->filename, inputs))) {
       return ret;
     }
+#endif
     if ((ret = main_file_open(ofile, ofile->filename, XO_WRITE))) {
       return ret;
     }
