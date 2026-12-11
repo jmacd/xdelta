@@ -337,6 +337,12 @@ if(XD3_BUILD_TESTS)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/secondary_verbose_test.cmake)
 
   if(WIN32)
+    add_test(NAME xdelta3_force_input_test
+      COMMAND ${CMAKE_COMMAND}
+        -DXDELTA=$<TARGET_FILE:xdelta3> -DDECODER=$<TARGET_FILE:xdelta3decode>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/force-input-test
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/windows_force_input_test.cmake)
+
     add_test(NAME xdelta3decode_binary_stdin
       COMMAND ${CMAKE_COMMAND}
         -DXDELTA=$<TARGET_FILE:xdelta3> -DDECODER=$<TARGET_FILE:xdelta3decode>

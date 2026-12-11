@@ -201,6 +201,13 @@ typedef enum {
   CMD_CONFIG,
 } xd3_cmd;
 
+#ifdef _WIN32
+/* Native input handles stay open until the named output is opened. */
+typedef HANDLE main_file_id;
+#else
+typedef struct stat main_file_id;
+#endif
+
 #if XD3_ENCODER
 #define CMD_DEFAULT CMD_ENCODE
 #define IS_ENCODE(cmd) (cmd == CMD_ENCODE)
@@ -434,7 +441,7 @@ static int main_get_appheader(xd3_stream *stream, main_file *ifile,
 static int main_getblk_func(xd3_stream *stream, xd3_source *source,
                             xoff_t blkno);
 static void main_file_set_stdin(main_file *xfile);
-static int main_record_input(main_file *file, struct stat *identity);
+static int main_record_input(main_file *file, main_file_id *identity);
 static int main_file_seek(main_file *xfile, xoff_t pos);
 static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
                                    size_t *nread);
@@ -1258,17 +1265,27 @@ int main_file_stat(main_file *xfile, xoff_t *size) {
 }
 
 /* Identify the original file before decompression replaces it with a pipe. */
-static int main_record_input(main_file *file, struct stat *identity) {
-#ifndef _WIN32
-  if (option_force && !option_stdout && !option_no_output &&
-      fstat(XFNO(file), identity) != 0) {
-    int ret = get_errno();
+static int main_record_input(main_file *file, main_file_id *identity) {
+  int ret = 0;
+  if (!option_force || option_stdout || option_no_output) {
+    return 0;
+  }
+#if XD3_WIN32
+  SetLastError(NO_ERROR);
+  DWORD type = GetFileType(file->file);
+  if (type == FILE_TYPE_DISK) {
+    *identity = file->file;
+  } else if (type == FILE_TYPE_UNKNOWN) {
+    ret = (int)GetLastError();
+  }
+#elif !defined(_WIN32)
+  ret = fstat(XFNO(file), identity) == 0 ? 0 : get_errno();
+#endif
+  if (ret != 0) {
     XPR(NT "cannot identify input %s: %s\n", file->filename,
         xd3_mainerror(ret));
-    return ret;
   }
-#endif
-  return 0;
+  return ret;
 }
 
 int main_file_exists(main_file *xfile) {
@@ -3454,9 +3471,73 @@ static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
   return main_file_read(file, buf, size, nread, "input read failed");
 }
 
-#ifndef _WIN32
+#if XD3_WIN32
+static int main_windows_same_file(HANDLE a, HANDLE b, int *same) {
+  FILE_ID_INFO x, y;
+  if (!GetFileInformationByHandleEx(a, FileIdInfo, &x, sizeof(x)) ||
+      !GetFileInformationByHandleEx(b, FileIdInfo, &y, sizeof(y))) {
+    return get_errno();
+  }
+  *same = x.VolumeSerialNumber == y.VolumeSerialNumber &&
+          memcmp(&x.FileId, &y.FileId, sizeof(x.FileId)) == 0;
+  return 0;
+}
+
 static int main_check_input_overwrite(const char *name,
-                                      const struct stat inputs[2]) {
+                                      const main_file_id inputs[2]) {
+  if (inputs[0] == NULL && inputs[1] == NULL) {
+    return 0;
+  }
+  wchar_t *wide = main_utf8_to_wide(name);
+  HANDLE out;
+  DWORD type;
+  int ret, same = 0;
+  if (wide == NULL) {
+    ret = get_errno();
+    goto fail;
+  }
+  out = CreateFileW(wide, FILE_READ_ATTRIBUTES,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  ret = out == INVALID_HANDLE_VALUE ? get_errno() : 0;
+  free(wide);
+  if (out == INVALID_HANDLE_VALUE) {
+    if (ret == ERROR_FILE_NOT_FOUND || ret == ERROR_PATH_NOT_FOUND) {
+      return 0;
+    }
+    goto fail;
+  }
+
+  SetLastError(NO_ERROR);
+  type = GetFileType(out);
+  if (type == FILE_TYPE_UNKNOWN) {
+    ret = (int)GetLastError();
+  } else if (type == FILE_TYPE_DISK) {
+    for (size_t i = 0; i < 2 && ret == 0 && !same; i++) {
+      if (inputs[i] != NULL) {
+        ret = main_windows_same_file(out, inputs[i], &same);
+      }
+    }
+  }
+  if (!CloseHandle(out)) {
+    ret = get_errno();
+  }
+  if (ret != 0) {
+    goto fail;
+  }
+  if (same) {
+    XPR(NT "refusing to overwrite an input file: %s\n", name);
+    return ERROR_SHARING_VIOLATION;
+  }
+  return 0;
+
+fail:
+  XPR(NT "cannot identify output %s: %s\n", name, xd3_mainerror(ret));
+  return ret;
+}
+#elif !defined(_WIN32)
+static int main_check_input_overwrite(const char *name,
+                                      const main_file_id inputs[2]) {
   struct stat out;
   if (!S_ISREG(inputs[0].st_mode) && !S_ISREG(inputs[1].st_mode)) {
     return 0;
@@ -3483,7 +3564,7 @@ static int main_check_input_overwrite(const char *name,
 /* Open the main output file, sets a default file name, initiate
  * recompression.  This function is expected to fprint any error
  * messages. */
-static int main_open_output(main_file *ofile, const struct stat inputs[2]) {
+static int main_open_output(main_file *ofile, const main_file_id inputs[2]) {
   int ret;
 
   if (option_no_output) {
@@ -3505,7 +3586,7 @@ static int main_open_output(main_file *ofile, const struct stat inputs[2]) {
       return EEXIST;
     }
 
-#ifndef _WIN32
+#if XD3_WIN32 || !defined(_WIN32)
     if (option_force &&
         (ret = main_check_input_overwrite(ofile->filename, inputs))) {
       return ret;
@@ -3581,7 +3662,7 @@ static int main_input(xd3_cmd cmd, main_file *ifile, main_file *ofile,
   int stream_flags = 0;
   xd3_config config;
   xd3_source source;
-  struct stat inputs[2] = {0};
+  main_file_id inputs[2] = {0};
   xoff_t last_total_in = 0;
   xoff_t last_total_out = 0;
   long start_time;
