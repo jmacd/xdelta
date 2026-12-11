@@ -135,9 +135,6 @@ int xsnprintf_func(char *str, size_t n, const char *fmt, ...) {
 #include <sys/disk.h> /* DKIOCGETBLOCK*, DIOCGMEDIASIZE */
 #endif
 #else
-#if !XD3_WIN32
-#include <io.h>
-#endif
 #if defined(_MSC_VER)
 #define strtoll _strtoi64
 #endif
@@ -205,7 +202,7 @@ typedef enum {
 } xd3_cmd;
 
 #ifdef _WIN32
-/* The input handles stay open until the named output is opened. */
+/* Native input handles stay open until the named output is opened. */
 typedef HANDLE main_file_id;
 #else
 typedef struct stat main_file_id;
@@ -1269,24 +1266,20 @@ int main_file_stat(main_file *xfile, xoff_t *size) {
 
 /* Identify the original file before decompression replaces it with a pipe. */
 static int main_record_input(main_file *file, main_file_id *identity) {
+  int ret = 0;
   if (!option_force || option_stdout || option_no_output) {
     return 0;
   }
-#ifdef _WIN32
 #if XD3_WIN32
-  HANDLE handle = file->file;
-#else
-  int fd = XFNO(file);
-  HANDLE handle = fd < 0 ? INVALID_HANDLE_VALUE : (HANDLE)_get_osfhandle(fd);
-#endif
   SetLastError(NO_ERROR);
-  DWORD type = GetFileType(handle);
-  int ret = type == FILE_TYPE_UNKNOWN ? (int)GetLastError() : 0;
+  DWORD type = GetFileType(file->file);
   if (type == FILE_TYPE_DISK) {
-    *identity = handle;
+    *identity = file->file;
+  } else if (type == FILE_TYPE_UNKNOWN) {
+    ret = (int)GetLastError();
   }
-#else
-  int ret = fstat(XFNO(file), identity) == 0 ? 0 : get_errno();
+#elif !defined(_WIN32)
+  ret = fstat(XFNO(file), identity) == 0 ? 0 : get_errno();
 #endif
   if (ret != 0) {
     XPR(NT "cannot identify input %s: %s\n", file->filename,
