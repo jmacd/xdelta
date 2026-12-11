@@ -184,8 +184,7 @@ set(XD3_INCLUDE_DIRS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Platform I/O selection and feature defines.  On Windows, use the Win32
 # file API and disable features that need a POSIX shell or subprocesses
-# (external compression and the shell-based self tests).  Targets that use
-# the portable C stdio path (xdelta3decode) set their own XD3_STDIO=1.
+# (external compression and the shell-based self tests).
 set(XD3_PLATFORM_DEFS "")
 if(WIN32)
   set(XD3_PLATFORM_DEFS
@@ -272,7 +271,12 @@ add_executable(xdelta3decode xdelta3.c)
 xd3_configure_target(xdelta3decode)
 target_compile_definitions(xdelta3decode PRIVATE
   REGRESSION_TEST=0 SECONDARY_DJW=0 SECONDARY_FGK=0 SECONDARY_LZMA=0
-  XD3_MAIN=1 XD3_ENCODER=0 XD3_STDIO=1 EXTERNAL_COMPRESSION=0 VCDIFF_TOOLS=0)
+  XD3_MAIN=1 XD3_ENCODER=0 EXTERNAL_COMPRESSION=0 VCDIFF_TOOLS=0)
+if(WIN32)
+  target_compile_definitions(xdelta3decode PRIVATE XD3_WIN32=1)
+else()
+  target_compile_definitions(xdelta3decode PRIVATE XD3_STDIO=1)
+endif()
 target_compile_options(xdelta3decode PRIVATE ${XD3_WERROR_FLAGS})
 if(MINGW)
   target_link_options(xdelta3decode PRIVATE -municode)
@@ -339,6 +343,11 @@ if(XD3_BUILD_TESTS)
         -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/force-input-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/windows_force_input_test.cmake)
 
+    add_test(NAME xdelta3decode_binary_stdin
+      COMMAND ${CMAKE_COMMAND}
+        -DXDELTA=$<TARGET_FILE:xdelta3> -DDECODER=$<TARGET_FILE:xdelta3decode>
+        -DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/binary-stdin-test
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/testing/windows_binary_stdin.cmake)
     add_test(NAME xdelta3_unicode_paths
       COMMAND ${CMAKE_COMMAND}
         -DXDELTA=$<TARGET_FILE:xdelta3>
