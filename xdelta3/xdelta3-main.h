@@ -135,6 +135,11 @@ int xsnprintf_func(char *str, size_t n, const char *fmt, ...) {
 #include <sys/disk.h> /* DKIOCGETBLOCK*, DIOCGMEDIASIZE */
 #endif
 #else
+#if XD3_STDIO
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#endif
 #if defined(_MSC_VER)
 #define strtoll _strtoi64
 #endif
@@ -202,7 +207,7 @@ typedef enum {
 } xd3_cmd;
 
 #ifdef _WIN32
-/* Native input handles stay open until the named output is opened. */
+/* Input handles stay open until the named output is opened. */
 typedef HANDLE main_file_id;
 #else
 typedef struct stat main_file_id;
@@ -1096,6 +1101,12 @@ void main_file_cleanup(main_file *xfile) {
   }
 }
 
+static void main_report_existing_output(const char *name) {
+  if (!option_quiet) {
+    XPR(NT "to overwrite output file specify -f: %s\n", name);
+  }
+}
+
 #if defined(_WIN32) && (XD3_STDIO || XD3_WIN32)
 static int main_file_open_windows(main_file *xfile, const char *name,
                                   int mode) {
@@ -1108,8 +1119,25 @@ static int main_file_open_windows(main_file *xfile, const char *name,
 
 #if XD3_STDIO
   SetLastError(NO_ERROR);
-  xfile->file = _wfopen(wide_name, mode == XO_READ ? L"rb" : L"wb");
-  if (xfile->file == NULL) {
+  if (mode == XO_WRITE && !option_force) {
+    int fd = _wsopen(wide_name, _O_WRONLY | _O_BINARY | _O_CREAT | _O_EXCL,
+                     _SH_DENYNO, _S_IREAD | _S_IWRITE);
+    if (fd >= 0) {
+      xfile->file = _fdopen(fd, "wb");
+      if (xfile->file == NULL) {
+        XPR(NT "cannot attach output stream %s: %s\n", name, strerror(errno));
+        ret = ERROR_OPEN_FAILED;
+        if (_close(fd) != 0) {
+          XPR(NT "cannot close output %s: %s\n", name, strerror(errno));
+        }
+      }
+    } else if (errno == EEXIST) {
+      ret = ERROR_FILE_EXISTS;
+    }
+  } else {
+    xfile->file = _wfopen(wide_name, mode == XO_READ ? L"rb" : L"wb");
+  }
+  if (xfile->file == NULL && ret == 0) {
     ret = (int)GetLastError();
     if (ret == NO_ERROR) {
       ret = ERROR_OPEN_FAILED;
@@ -1168,6 +1196,12 @@ int main_file_open(main_file *xfile, const char *name, int mode) {
   ret = main_file_open_windows(xfile, name, mode);
 #endif
   if (ret) {
+#if defined(_WIN32) && XD3_STDIO
+    if (mode == XO_WRITE && !option_force && ret == ERROR_FILE_EXISTS) {
+      main_report_existing_output(name);
+      return ret;
+    }
+#endif
     XF_ERROR("open", name, ret);
   } else {
     xfile->realname = name;
@@ -1270,11 +1304,17 @@ static int main_record_input(main_file *file, main_file_id *identity) {
   if (!option_force || option_stdout || option_no_output) {
     return 0;
   }
-#if XD3_WIN32
+#if defined(_WIN32) && (XD3_WIN32 || XD3_STDIO)
+#if XD3_STDIO
+  int fd = _fileno(file->file);
+  HANDLE handle = fd < 0 ? INVALID_HANDLE_VALUE : (HANDLE)_get_osfhandle(fd);
+#else
+  HANDLE handle = file->file;
+#endif
   SetLastError(NO_ERROR);
-  DWORD type = GetFileType(file->file);
+  DWORD type = GetFileType(handle);
   if (type == FILE_TYPE_DISK) {
-    *identity = file->file;
+    *identity = handle;
   } else if (type == FILE_TYPE_UNKNOWN) {
     ret = (int)GetLastError();
   }
@@ -3471,7 +3511,7 @@ static int main_read_primary_input(main_file *file, uint8_t *buf, size_t size,
   return main_file_read(file, buf, size, nread, "input read failed");
 }
 
-#if XD3_WIN32
+#if defined(_WIN32) && (XD3_WIN32 || XD3_STDIO)
 static int main_windows_same_file(HANDLE a, HANDLE b, int *same) {
   FILE_ID_INFO x, y;
   if (!GetFileInformationByHandleEx(a, FileIdInfo, &x, sizeof(x)) ||
@@ -3578,15 +3618,14 @@ static int main_open_output(main_file *ofile, const main_file_id inputs[2]) {
       XPR(NT "using standard output: %s\n", ofile->filename);
     }
   } else {
-    /* Stat the file to check for overwrite. */
+#if !defined(_WIN32) || !XD3_STDIO
     if (option_force == 0 && main_file_exists(ofile)) {
-      if (!option_quiet) {
-        XPR(NT "to overwrite output file specify -f: %s\n", ofile->filename);
-      }
+      main_report_existing_output(ofile->filename);
       return EEXIST;
     }
+#endif
 
-#if XD3_WIN32 || !defined(_WIN32)
+#if XD3_WIN32 || XD3_STDIO || !defined(_WIN32)
     if (option_force &&
         (ret = main_check_input_overwrite(ofile->filename, inputs))) {
       return ret;
