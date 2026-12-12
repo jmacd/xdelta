@@ -46,7 +46,7 @@
 #endif
 
 #if !defined(WINVER) && !defined(_WIN32_WINNT)
-#if XD3_WIN32 &&                                                               \
+#if (XD3_WIN32 || XD3_STDIO) &&                                                \
     (XD3_MAIN || XD3_INCLUDE_MAIN || NOT_MAIN || PYTHON_MODULE || SWIG_MODULE)
 #define WINVER 0x0602 /* Windows 8 / Server 2012: FileIdInfo */
 #elif XD3_USE_LARGEFILE64

@@ -38,8 +38,21 @@ liblzma (XZ Utils) is used for secondary compression when available:
 
 This produces the `xdelta3` command-line tool (in `build/`) plus the
 `xdelta3decode`, `xdelta3regtest`, and `xdelta3checksum` helpers.
-The native Windows command-line tools target Windows 8 / Windows Server 2012
-or later. They accept Unicode paths and store filenames internally as UTF-8.
+The Windows tools (`xdelta3.exe` and `xdelta3decode.exe`) target
+Windows 8 or Windows Server 2012 or later. This applies to both MSVC and
+MinGW-w64: the Windows headers must provide `FileIdInfo` and `FILE_ID_INFO`.
+If you set `_WIN32_WINNT` or `WINVER` explicitly, use `0x0602` or later for
+these tools. Windows builds accept Unicode paths and store filenames internally
+as UTF-8.
+
+**Custom Windows CLI builds:** Selecting `XD3_STDIO=1` instead of `XD3_WIN32=1`
+uses the C runtime for I/O with the same Windows target and file-ID overwrite
+check as the shipped tools. Named files are opened in binary mode. If `stdin`
+or `stdout` carries binary data, the custom CLI should use
+[`_setmode`](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/setmode)
+to set that stream to `_O_BINARY` before its first read or write. In text mode,
+the runtime translates line endings and treats Ctrl-Z as end-of-file on input.
+Windows stdio also uses 32-bit `fseek` offsets.
 
 liblzma is autodetected.  Force it on or off with `-DXD3_LZMA_MODE=on`
 or `-DXD3_LZMA_MODE=off`.  On Homebrew systems, point CMake at the
