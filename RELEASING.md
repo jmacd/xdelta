@@ -18,27 +18,21 @@ For an **Xdelta 1** release, update the version in:
 - `xdelta1/CMakeLists.txt`
 - `xdelta1/xdelta.h`
 - `xdelta1/xdmain.c`
-- `xdelta1/NEWS`
 - `xdelta1/README`
-
-Also add the release notes to `xdelta1/NEWS`.
-The Xdelta 1 workflow copies that version's NEWS section into the GitHub
-Release description.
 
 For an **Xdelta 3** release, update the version in:
 
 - `xdelta3/CMakeLists.txt`
 - `xdelta3/xdelta3-main.h`
 - `xdelta3/xdelta3.1`
-- `xdelta3/NEWS`
 
-Also add the release notes to `xdelta3/NEWS`. The Xdelta 3 workflow publishes
-that version's NEWS section followed by GitHub's generated change and
-contributor links.
+GitHub generates the release notes from merged pull requests since the previous
+tag in the same release line. Use descriptive PR titles: they become the
+changelog readers see on GitHub and on the blog.
 
 ### 2. Merge the release commit
 
-Commit the version and release-note changes, open a pull request, and merge it
+Commit the version changes, open a pull request, and merge it
 to `main`. Wait for CI on `main` to pass.
 
 ### 3. Tag the commit on `main`
@@ -78,6 +72,11 @@ gh release view v1.2.0 --web
 
 Use the actual tag in the second command. Xdelta 1 releases are not marked
 “Latest”; the newest Xdelta 3 release remains the repository's latest release.
+
+After the release workflow succeeds, the Site workflow publishes the full
+GitHub Release notes and a download link to the [Xdelta blog](https://jmacd.github.io/xdelta/blog/).
+To correct the notes, edit the GitHub Release. The next site build picks up
+the edit; run `gh workflow run site.yml --ref main` to publish it immediately.
 
 ## Re-running a failed release
 

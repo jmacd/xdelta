@@ -170,41 +170,6 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
           fetch-depth: 0
 
-      - name: Prepare release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version="${{ needs.verify.outputs.version }}"
-          awk -v heading="** Changes in version ${version}" '
-            $0 == heading { found = 1; next }
-            found && index($0, "\f") { exit }
-            found { print }
-            END { if (!found) exit 1 }
-          ' xdelta3/NEWS > release-notes.txt
-          if ! grep -q '[^[:space:]]' release-notes.txt; then
-            echo "::error::No release notes found for Xdelta ${version}"
-            exit 1
-          fi
-
-          previous_tag="$(
-            git tag --merged "${TAG}" --list 'v3.*' --sort=-version:refname |
-              grep -Fxv "${TAG}" |
-              head -n 1
-          )"
-          if [ -z "${previous_tag}" ]; then
-            echo "::error::No previous Xdelta 3 tag found"
-            exit 1
-          fi
-
-          printf '\n---\n\n' >> release-notes.txt
-          gh api \
-            --method POST \
-            "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
-            -f tag_name="${TAG}" \
-            -f previous_tag_name="${previous_tag}" \
-            --jq '.body' >> release-notes.txt
-
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
@@ -220,9 +185,10 @@ jobs:
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" --clobber dist/*
           else
+            previous_tag="$(git describe --tags --abbrev=0 --match 'v3.*' --exclude "${TAG}" "${TAG}")"
             gh release create "${TAG}" \
               --title "Xdelta ${version}" \
-              --notes-file release-notes.txt \
+              --generate-notes --notes-start-tag "${previous_tag}" \
               --verify-tag \
               dist/*
           fi

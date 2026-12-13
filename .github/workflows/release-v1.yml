@@ -175,21 +175,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
-
-      - name: Prepare release notes
-        run: |
-          set -euo pipefail
-          version="${{ needs.verify.outputs.version }}"
-          awk -v heading="** Changes in version ${version}" '
-            $0 == heading { found = 1; next }
-            found && index($0, "\f") { exit }
-            found { print }
-            END { if (!found) exit 1 }
-          ' xdelta1/NEWS > release-notes.txt
-          if ! grep -q '[^[:space:]]' release-notes.txt; then
-            echo "::error::No release notes found for Xdelta ${version}"
-            exit 1
-          fi
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
@@ -205,9 +191,10 @@ jobs:
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" --clobber dist/*
           else
+            previous_tag="$(git describe --tags --abbrev=0 --match 'v1.*' --exclude "${TAG}" "${TAG}")"
             gh release create "${TAG}" \
               --title "Xdelta ${version}" \
-              --notes-file release-notes.txt \
+              --generate-notes --notes-start-tag "${previous_tag}" \
               --latest=false \
               --verify-tag \
               dist/*
