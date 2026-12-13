@@ -6,7 +6,7 @@ it computes and applies binary deltas between files using the
 suited to distributing updates, since a delta between two similar files is
 typically far smaller than the files themselves.
 
-This is the documentation for **Xdelta version 3** (the maintained 3.2.x
+This is the documentation for **Xdelta version 3** (the maintained 3.3.x
 series). The sources live at <https://github.com/jmacd/xdelta>.
 
 ## Quick start

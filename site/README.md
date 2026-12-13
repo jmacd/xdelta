@@ -5,7 +5,7 @@ This directory contains the [MkDocs](https://www.mkdocs.org/) +
 documentation site published at <https://jmacd.github.io/xdelta/>.
 
 The pages here were migrated from the project's old `wiki` branch and updated
-for the current 3.2.x sources (armor mode, liblzma, `merge`/`recode`, and the
+for the 3.2.x sources (armor mode, liblzma, `merge`/`recode`, and the
 Apache 2.0 license).
 
 Material's blog plugin publishes posts from `docs/blog/posts/`, newest first.
