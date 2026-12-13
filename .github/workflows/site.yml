@@ -1,14 +1,18 @@
 name: Site
 
 # Builds the MkDocs documentation site in site/ and deploys it to GitHub Pages.
-# Deploys on pushes to main that touch the site; builds (without deploying) on
-# pull requests so broken docs are caught in review.
+# Deploys on site changes on main and after releases; builds pull requests
+# without deploying so broken docs are caught in review.
 on:
   push:
     branches: [ main ]
     paths: [ 'site/**', '.github/workflows/site.yml' ]
   pull_request:
     paths: [ 'site/**', '.github/workflows/site.yml' ]
+  # Releases created with GITHUB_TOKEN don't trigger a release event.
+  workflow_run:
+    workflows: [ 'Release Xdelta 1', 'Release Xdelta 3' ]
+    types: [ completed ]
   workflow_dispatch:
 
 permissions:
@@ -16,14 +20,15 @@ permissions:
   pages: write
   id-token: write
 
-# Allow one concurrent deployment; cancel in-progress runs for the same ref.
+# A failed release notification must not cancel an in-progress deployment.
 concurrency:
-  group: pages-${{ github.ref }}
+  group: pages-${{ github.ref }}-${{ github.event.workflow_run.conclusion || 'success' }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: Build site
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,7 +45,16 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Fetch published release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp -H 'Accept: application/vnd.github.html+json' \
+            'repos/{owner}/{repo}/releases?per_page=100' > "$RUNNER_TEMP/releases.json"
+
       - name: Build (strict)
+        env:
+          XDELTA_RELEASES_JSON: ${{ runner.temp }}/releases.json
         run: mkdocs build --strict
 
       - name: Upload Pages artifact

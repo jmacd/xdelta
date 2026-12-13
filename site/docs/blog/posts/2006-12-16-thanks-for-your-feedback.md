@@ -1,0 +1,13 @@
+---
+original_title: ""
+date:
+  created: 2006-12-16T16:00:00.000-08:00
+  updated: 2006-12-16T22:34:53.216-08:00
+authors: ["jmacd"]
+---
+
+# Post from 2006-12-16 16:00
+
+<div class="blogger-post">
+Thanks for your feedback. (Submit a new <a href="http://code.google.com/p/xdelta/issues/entry">report</a>).<br /><br />Release 3.0i builds with native Windows I/O routines (enabled by <tt>/DXD3_WIN32=1</tt>) and has been tested on 64 bit files.  (Issue <a href="http://code.google.com/p/xdelta/issues/detail?id=3">closed</a>).<br /><br />Windows: <a href="http://xdelta.googlecode.com/files/xdelta30i.x86-32.exe">download</a><br />Source: <a href="http://xdelta.googlecode.com/files/xdelta30i.tar.gz">download</a>
+</div>

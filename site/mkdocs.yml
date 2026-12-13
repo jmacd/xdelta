@@ -35,6 +35,15 @@ theme:
         icon: material/weather-sunny
         name: Switch to light mode
 
+plugins:
+  - search
+  - blog:
+      post_url_format: "{file}"
+      archive: false
+
+hooks:
+  - release_posts.py
+
 markdown_extensions:
   - admonition
   - toc:
@@ -61,4 +70,4 @@ nav:
   - Project:
       - Licensing: licensing.md
       - Projects using Xdelta3: projects.md
-  - Blog archive: blog/index.md
+  - Blog: blog/index.md

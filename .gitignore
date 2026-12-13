@@ -6,6 +6,7 @@ build_*/
 *.o
 *~
 
-# MkDocs build output (site/mkdocs.yml sets site_dir: _site)
+# MkDocs build output and hook bytecode
 site/_site/
+site/__pycache__/
 
