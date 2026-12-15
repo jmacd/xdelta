@@ -5,7 +5,9 @@
 Xdelta version 3 is a C library and command-line tool for delta
 compression using VCDIFF/RFC 3284 streams.
 
-The current release series is **3.3.x**.
+**[Documentation](https://jmacd.github.io/xdelta/) | [Blog](https://jmacd.github.io/xdelta/blog/)**
+
+The current release is **[3.3.0](https://github.com/jmacd/xdelta/releases/tag/v3.3.0)**.
 
 # Building
 
