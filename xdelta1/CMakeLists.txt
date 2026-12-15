@@ -79,6 +79,11 @@ target_compile_options(xdelta PRIVATE ${XD1_WERROR_FLAGS})
 target_link_libraries(xdelta PRIVATE xdelta_lib ZLIB::ZLIB)
 
 if(BUILD_TESTING)
+  add_executable(test-uint test/uint.c)
+  target_compile_options(test-uint PRIVATE ${XD1_WERROR_FLAGS})
+  target_link_libraries(test-uint PRIVATE edsio)
+  add_test(NAME edsio-uint COMMAND test-uint)
+
   add_test(
     NAME compatibility-1.1.4
     COMMAND

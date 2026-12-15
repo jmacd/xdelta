@@ -185,37 +185,29 @@ source_next_uint16 (SerialSource* source, guint16 *ptr)
 static gboolean
 source_next_uint (SerialSource* source, guint32 *ptr)
 {
-  /* This is mostly because I dislike endian, and less to save space
-   * on small ints */
-  guint8 c;
-  guint8 arr[16];
-  gint i = 0;
-  gint donebit = 1;
-  gint bits;
+  guint32 value = 0;
+  guint shift;
 
-  while (source->next_uint8 (source, &c))
+  for (shift = 0; shift < 32; shift += 7)
     {
-      donebit = c & 0x80;
-      bits = c & 0x7f;
+      guint8 c;
 
-      arr[i++] = bits;
+      if (! source->next_uint8 (source, &c))
+	return FALSE;
 
-      if (!donebit)
-	break;
+      /* The fifth byte has only four value bits and cannot continue. */
+      if (shift == 28 && c > 0x0f)
+	return FALSE;
+
+      value |= (guint32) (c & 0x7f) << shift;
+      if (! (c & 0x80))
+	{
+	  *ptr = value;
+	  return TRUE;
+	}
     }
 
-  if (donebit)
-    return FALSE;
-
-  *ptr = 0;
-
-  for (i -= 1; i >= 0; i -= 1)
-    {
-      *ptr <<= 7;
-      *ptr |= arr[i];
-    }
-
-  return TRUE;
+  return FALSE;
 }
 
 static gboolean
