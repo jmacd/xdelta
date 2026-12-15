@@ -193,7 +193,7 @@ struct _XdFileHandle
 };
 
 /* $Format: "static const char xdelta_version[] = \"$ReleaseVersion$\"; " $ */
-static const char xdelta_version[] = "1.2.1";
+static const char xdelta_version[] = "1.2.2";
 
 typedef struct _Command Command;
 
