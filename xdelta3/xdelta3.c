@@ -2027,8 +2027,11 @@ static void xd3_source_window_update(xd3_stream *stream, xoff_t addr,
 static int xd3_iopt_finish_encoding(xd3_stream *stream, xd3_rinst *inst) {
   int ret;
 
-  /* Check for input overflow. */
-  XD3_ASSERT(inst->pos + inst->size <= stream->avail_in);
+  if (inst->pos > stream->avail_in ||
+      inst->size > stream->avail_in - inst->pos) {
+    stream->msg = "instruction exceeds input window";
+    return XD3_INTERNAL;
+  }
 
   switch (inst->type) {
   case XD3_CPY: {
@@ -3509,9 +3512,11 @@ static int xd3_source_match_setup(xd3_stream *stream, xoff_t srcpos) {
     greedy_or_not = stream->unencoded_offset;
   }
 
-  /* Backward target match limit. */
-  XD3_ASSERT(stream->input_position >= greedy_or_not);
-  stream->match_maxback = stream->input_position - greedy_or_not;
+  /* Lazy matching can leave the input position inside the previous match.
+   * In that case greedy matching can only extend forward. */
+  if (stream->input_position > greedy_or_not) {
+    stream->match_maxback = stream->input_position - greedy_or_not;
+  }
 
   /* Forward target match limit. */
   XD3_ASSERT(stream->avail_in > stream->input_position);

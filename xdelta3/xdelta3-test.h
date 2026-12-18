@@ -3627,6 +3627,47 @@ static int test_string_matching(xd3_stream *stream, int ignore) {
   return 0;
 }
 
+static int test_source_match_limits(xd3_stream *stream, int ignore) {
+  const uint8_t input[32] = {0};
+  xd3_source source = {0};
+  int greedy = stream->flags & XD3_BEGREEDY;
+  int ret;
+
+  source.blksize = sizeof(input);
+  if ((ret = xd3_set_source_and_size(stream, &source, sizeof(input))) ||
+      (ret = xd3_encode_init_partial(stream)) ||
+      (ret = xd3_found_match(stream, 0, 8, 0, 1))) {
+    return ret;
+  }
+  xd3_avail_input(stream, input, sizeof(input));
+
+  /* A lazy search starts inside the queued match, then advances past it. */
+  stream->input_position = 4;
+  CHECK(xd3_source_match_setup(stream, 8) == 0);
+  CHECK(stream->match_maxback == (greedy ? 0 : 4));
+  CHECK(stream->match_maxfwd == 24);
+
+  stream->input_position = 12;
+  CHECK(xd3_source_match_setup(stream, 16) == 0);
+  CHECK(stream->match_maxback == (greedy ? 4 : 12));
+  return 0;
+}
+
+static int test_encode_instruction_bounds(xd3_stream *stream, int ignore) {
+  uint8_t byte = 0;
+  int ret;
+
+  if ((ret = xd3_encode_init_partial(stream)) ||
+      (ret = xd3_emit_run(stream, 0, 2, &byte))) {
+    return ret;
+  }
+  xd3_avail_input(stream, &byte, 1);
+  stream->enc_state = ENC_INSTR;
+  CHECK(xd3_encode_input(stream) == XD3_INTERNAL);
+  CHECK(MSG_IS("instruction exceeds input window"));
+  return 0;
+}
+
 /*
  * This is a test for many overlapping instructions. It must be a lazy
  * matcher.
@@ -4024,6 +4065,9 @@ int xd3_selftest(void) {
   DO_TEST(address_cache, 0, 0);
 
   DO_TEST(string_matching, 0, 0);
+  DO_TEST(source_match_limits, XD3_BEGREEDY, 0);
+  DO_TEST(source_match_limits, 0, 0);
+  DO_TEST(encode_instruction_bounds, 0, 0);
   DO_TEST(choose_instruction, 0, 0);
   DO_TEST(identical_behavior, 0, 0);
   DO_TEST(decode_empty_sections, 0, 0);
