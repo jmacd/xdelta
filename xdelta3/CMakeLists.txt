@@ -44,7 +44,7 @@ set_property(CACHE XD3_LZMA_MODE PROPERTY STRINGS auto on off)
 # secondary compression and is what the release workflow uses.  It overrides
 # XD3_LZMA_MODE and requires CMake >= 3.20 (the minimum xz's build needs).
 option(XD3_LZMA_FETCH "Fetch and statically link liblzma (xz) via FetchContent" OFF)
-set(XD3_LZMA_TAG "v5.8.3" CACHE STRING
+set(XD3_LZMA_TAG "v5.8.5" CACHE STRING
   "xz/liblzma release tag to fetch when XD3_LZMA_FETCH=ON")
 
 option(XD3_WERROR "Treat compiler warnings as errors for the core targets" OFF)
