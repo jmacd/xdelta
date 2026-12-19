@@ -3637,7 +3637,7 @@ static int test_source_match_limits(xd3_stream *stream, int ignore) {
   if ((ret = xd3_set_source_and_size(stream, &source, sizeof(input))) ||
       (ret = xd3_encode_init_partial(stream)) ||
       (ret = xd3_found_match(stream, 0, 8, 0, 1))) {
-    return ret;
+    goto done;
   }
   xd3_avail_input(stream, input, sizeof(input));
 
@@ -3650,7 +3650,11 @@ static int test_source_match_limits(xd3_stream *stream, int ignore) {
   stream->input_position = 12;
   CHECK(xd3_source_match_setup(stream, 16) == 0);
   CHECK(stream->match_maxback == (greedy ? 4 : 12));
-  return 0;
+
+done:
+  stream->src = NULL;
+  xd3_avail_input(stream, NULL, 0);
+  return ret;
 }
 
 static int test_encode_instruction_bounds(xd3_stream *stream, int ignore) {
@@ -3665,6 +3669,7 @@ static int test_encode_instruction_bounds(xd3_stream *stream, int ignore) {
   stream->enc_state = ENC_INSTR;
   CHECK(xd3_encode_input(stream) == XD3_INTERNAL);
   CHECK(MSG_IS("instruction exceeds input window"));
+  xd3_avail_input(stream, NULL, 0);
   return 0;
 }
 
