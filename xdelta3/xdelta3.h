@@ -293,7 +293,7 @@ typedef uint32_t usize_t;
   (SIZEOF_USIZE_T == 8 || SIZEOF_XOFF_T == 8 || REGRESSION_TEST)
 
 #ifndef UNALIGNED_OK
-#ifdef HAVE_ALIGNED_ACCESS_REQUIRED
+#if defined(HAVE_ALIGNED_ACCESS_REQUIRED) || (defined(__riscv) && !defined(__riscv_misaligned_fast))
 #define UNALIGNED_OK 0
 #else
 /* This generally includes all Windows builds. */
